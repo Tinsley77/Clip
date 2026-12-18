@@ -37,7 +37,7 @@
 
 /* ---------------- 页面骨架 ---------------- */
 .appbar{padding:calc(var(--s-3) + var(--safe-top)) var(--page-x) var(--s-2);gap:var(--s-3)}
-.appbar-title{font-size:var(--font-title1);font-weight:700;letter-spacing:-.02em;line-height:var(--lh-title1);text-wrap:balance}
+.appbar-title{font-size:var(--font-title1);font-weight:600;letter-spacing:-.02em;line-height:var(--lh-title1);text-wrap:balance}
 .appbar-title.sm{font-size:var(--font-title2);line-height:var(--lh-title2)}
 .appbar-sub{font-size:var(--font-foot);margin-top:var(--s-1);line-height:var(--lh-caption)}
 .appbar-actions{gap:var(--s-2)}
@@ -59,7 +59,7 @@
 /* ---------------- 消息首页 ---------------- */
 .chat-header{padding:calc(var(--s-3) + var(--safe-top)) var(--s-4) 10px;gap:var(--s-3)}
 .chat-header .title-wrap{padding-top:var(--s-1)}
-.chat-header .ta-name{font-size:var(--font-title2);line-height:1.25;font-weight:700}
+.chat-header .ta-name{font-size:var(--font-title2);line-height:1.25;font-weight:600}
 .chat-header .ta-sub{font-size:var(--font-caption);margin-top:var(--s-1)}
 .chat-body{padding:2px var(--s-4) var(--s-5);-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 14px);mask-image:linear-gradient(to bottom,transparent 0,#000 14px)}
 .day-sep{margin:var(--s-5) 0 var(--s-2)}

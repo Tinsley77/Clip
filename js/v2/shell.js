@@ -214,7 +214,7 @@ export function mountCallOverlay() {
       <div class="v2-call-overlay-name">${esc(role.name)}</div>
       <div class="v2-call-overlay-time ${state.state === 'calling' ? 'calling' : ''}">${state.state === 'calling' ? '正在呼叫…' : `${mm}:${ss}`}</div>
       <div class="v2-call-overlay-status">${state.state === 'calling' ? '等待对方接听' : '正在通话'}</div>
-      <button class="v2-call-end" data-call-end aria-label="结束通话">${icon('phoneOff')}</button>
+      <button class="v2-call-end" data-call-end aria-label="结束通话">${icon('phone')}</button>
     </div>`;
     host.querySelector('[data-call-open]').onclick = e => {
       if (e.target.closest('[data-call-end]')) return;

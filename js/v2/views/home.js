@@ -48,8 +48,8 @@ export default function Home(root) {
         <div id="panelHost"></div>
         <div class="v2-composer" id="composer">
           <div class="v2-quote-bar" id="quoteBar" hidden>
-            <span class="v2-quote-icon">${icon('message')}</span>
-            <span class="v2-quote-text" id="quoteText"></span>
+            <span class="v2-quote-icon">${icon('reply')}</span>
+            <span class="v2-quote-copy"><strong id="quoteTitle">回复</strong><span class="v2-quote-text" id="quoteText"></span></span>
             <button id="quoteClose" aria-label="取消引用">${icon('close')}</button>
           </div>
           <div class="v2-input-row">
@@ -59,7 +59,7 @@ export default function Home(root) {
           <div class="v2-tools">
             <button class="v2-poke" data-tool="poke">${icon('tap')}戳一戳</button>
             <button class="v2-tool" data-tool="emoji" aria-label="表情">${icon('smile')}</button>
-            <button class="v2-tool" data-tool="more" aria-label="更多">${icon('plus')}</button>
+            <button class="v2-tool" data-tool="more" aria-label="更多">${icon('plusSquare')}</button>
             <button class="v2-send" id="btnSend" disabled>发送${icon('send')}</button>
           </div>
         </div>
@@ -98,7 +98,8 @@ export default function Home(root) {
   function renderBubble(m) {
     if (m.kind === 'system' || m.kind === 'call') {
       const type = m.eventType || (String(m.text || '').includes('未接听') ? 'call_missed' : 'call_ended');
-      return `<div class="v2-system-event ${esc(type || '')}">${esc(m.reason || m.text || '')}</div>`;
+      const eventIcon = String(type).startsWith('call') ? 'phone' : (type === 'no_cards' ? 'cards' : 'alertCircle');
+      return `<div class="v2-event-time">${esc(hm(new Date(m.at)))}</div><div class="v2-system-event ${esc(type || '')}">${icon(eventIcon)}<span>${esc(m.reason || m.text || '')}</span></div>`;
     }
     if (m.kind === 'action') {
       return `<div class="v2-action-event">${esc(actionText(m.text, role, m.from))}</div>`;
@@ -108,19 +109,19 @@ export default function Home(root) {
     const quoteHtml = renderQuoteBlock(m);
     let inner = '';
     if (m.kind === 'image') {
-      inner = `${quoteHtml}${m.image ? `<button class="v2-image-bubble" data-full-image="${esc(m.image)}" data-full-name="${esc(m.text || '照片')}"><img src="${esc(m.image)}" alt="照片"></button>` : `<div class="v2-image-ph">照片</div>`}${m.text && m.text !== '照片' ? `<div class="v2-image-caption">${esc(m.text)}</div>` : ''}`;
+      inner = `${quoteHtml}<div class="v2-image-message">${m.image ? `<button class="v2-image-bubble" data-full-image="${esc(m.image)}" data-full-name="${esc(m.text || '照片')}"><img src="${esc(m.image)}" alt="照片"></button>` : `<div class="v2-image-ph">照片</div>`}${m.text && m.text !== '照片' ? `<div class="v2-image-caption">${esc(m.text)}</div>` : ''}</div>`;
     } else if (m.kind === 'sticker') {
       inner = `${quoteHtml}${m.image ? `<button class="v2-sticker-bubble" data-full-image="${esc(m.image)}" data-full-name="${esc(m.text || '表情包')}"><img src="${esc(m.image)}" alt="${esc(m.text || '表情包')}"></button>` : `<span>${esc(m.text || '表情包')}</span>`}`;
     } else if (m.kind === 'emoji') {
       inner = `${quoteHtml}<div class="v2-emoji-bubble">${esc(m.text)}</div>`;
     } else if (m.kind === 'favorite') {
       const c = m.meta?.collection || {};
-      inner = `${quoteHtml}<div class="v2-fav-bubble"><div class="v2-fav-label">${esc(collectionTypeText(c.type || 'message'))} · 收藏</div>${c.title ? `<div class="v2-fav-title">${esc(c.title)}</div>` : ''}<div class="v2-fav-text">${esc(c.text || m.text || '')}</div></div>`;
+      inner = `${quoteHtml}<div class="v2-fav-bubble"><div class="v2-fav-label">${icon('bookmark')}${esc(collectionTypeText(c.type || 'message'))} · 收藏</div><div class="v2-fav-card">${c.title ? `<div class="v2-fav-title">${esc(c.title)}</div>` : ''}<div class="v2-fav-text">${esc(c.text || m.text || '')}</div></div></div>`;
     } else {
       inner = `${quoteHtml}<div class="v2-bubble">${esc(m.text || '')}</div>`;
     }
     return `<div class="msg-group ${isMe ? 'me' : 'ta'} v2-msg-group" data-mid="${m.id}">
-      <button class="msg-avatar v2-msg-avatar" data-profile="${isMe ? 'me' : role.id}" aria-label="查看资料">${avatarHtml(who, 'sm')}</button>
+      <button class="msg-avatar v2-msg-avatar" data-profile="${isMe ? 'me' : role.id}" aria-label="查看资料">${avatarHtml(who, `sm ${isMe ? 'me-avatar' : 'role-avatar'}`)}</button>
       <div class="msg-stack v2-msg-stack">
         ${inner}
         <div class="v2-msg-time">${esc(hm(new Date(m.at)))}${statusHtml(m)}</div>
@@ -195,7 +196,10 @@ export default function Home(root) {
   function setQuote(q) {
     quote = q;
     quoteBar.hidden = !q;
-    if (q) quoteText.textContent = q.text || '';
+    if (q) {
+      quoteText.textContent = q.text || '';
+      root.querySelector('#quoteTitle').textContent = `回复 ${q.name || role.name}`;
+    }
   }
 
   function closePanel() {
@@ -289,11 +293,11 @@ export default function Home(root) {
     const api = openSheet({
       title: '表情',
       className: 'v2-emoji-sheet',
-      headExtra: `<button class="v2-card-lib" id="panelCardLib">${icon('bookmark')}字卡库</button>`,
+      headExtra: `<button class="v2-card-lib" id="panelCardLib">${icon('cards')}字卡库</button>`,
       body: `<div class="v2-panel-tabs">${tabs.map(t => `<button class="${t === panelTab ? 'on' : ''}" data-tab="${t}">${t}</button>`).join('')}</div>
         <div class="v2-emoji-sort"><span>${icon('clock')}按最近使用排序</span><span>最新在前</span></div>
         <div class="v2-panel-grid" id="panelGrid"></div>
-        <button class="v2-emoji-add" id="panelAdd">${icon('fileText')}<div><b>去字卡库添加新内容</b><small>动作词、表情包和 Emoji 都可继续补充</small></div>${icon('right')}</button>`,
+        <button class="v2-emoji-add" id="panelAdd">${icon('cards')}<div><b>去字卡库添加新内容</b><small>动作词、表情包和 Emoji 都可继续补充</small></div>${icon('right')}</button>`,
       onMount(a) {
         const grid = a.body.querySelector('#panelGrid');
         const drawTab = tab => {
@@ -420,7 +424,7 @@ export default function Home(root) {
     const mine = m.from === 'me';
     const items = [];
     if (db.data.settings.chat.quote) {
-      items.push({ label: '引用', icon: 'message', onClick: () => { setQuote({ id: m.id, text: m.text || '' }); input.focus(); } });
+      items.push({ label: '引用', icon: 'reply', onClick: () => { setQuote({ id: m.id, text: m.text || '', name: mine ? '我' : role.name }); input.focus(); } });
     }
     items.push({ label: '复制', icon: 'copy', onClick: async () => { await copyText(m.text || ''); toast('已复制', { ic: 'check' }); } });
     items.push({ label: '收藏', icon: 'bookmark', onClick: () => collect({ type: 'message', item: m, roleId: role.id, author: mine ? 'me' : role.id, text: m.text || '', sourceAt: m.at }) });
@@ -430,7 +434,7 @@ export default function Home(root) {
       save();
       renderList();
     } });
-    openMenu(g, items);
+    openMenu(g, items, { align: 'right', variant: 'message' });
   }
   body.addEventListener('pointerdown', e => {
     const g = e.target.closest('.v2-msg-group');

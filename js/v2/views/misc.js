@@ -113,7 +113,7 @@ export function CallView(root) {
         <div class="v2-call-sub">${esc(sub)}</div>
       </div>
       <div class="v2-call-bottom">
-        <button class="v2-call-hang" id="callHang" aria-label="${esc(endLabel)}">${icon('phoneOff')}</button>
+        <button class="v2-call-hang" id="callHang" aria-label="${esc(endLabel)}">${icon('phone')}</button>
         <div class="v2-call-endlabel">${esc(endLabel)}</div>
       </div>
     </div>`;

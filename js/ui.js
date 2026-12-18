@@ -147,7 +147,7 @@ export function confirmDialog({ title = '确认操作', text = '', ok = '确定'
 }
 
 /* ---------------- 锚点菜单 ---------------- */
-export function openMenu(anchorEl, items, { align = 'left' } = {}) {
+export function openMenu(anchorEl, items, { align = 'left', variant = '' } = {}) {
   const root = overlayRoot();
   root.classList.add('open');
   const wrap = document.createElement('div');
@@ -155,20 +155,29 @@ export function openMenu(anchorEl, items, { align = 'left' } = {}) {
   wrap.innerHTML = `<div class="sheet-mask" style="background:rgba(12,20,35,.18);backdrop-filter:none"></div><div class="menu"></div>`;
   root.appendChild(wrap);
   const menu = wrap.querySelector('.menu');
+  if (variant === 'message') {
+    menu.classList.add('v2-message-menu');
+    anchorEl.classList.add('v2-menu-target');
+  }
   menu.innerHTML = items.map((it, i) => it === '-' ? '<hr>' :
     `<button data-i="${i}" class="${it.danger ? 'danger' : ''}">${icon(it.icon || 'dot')}<span>${esc(it.label)}</span></button>`).join('');
 
   const r = anchorEl.getBoundingClientRect();
   const app = document.getElementById('app').getBoundingClientRect();
-  const mw = 186, mh = items.length * 41 + 12;
-  let left = align === 'right' ? r.right - app.left - mw : r.left - app.left;
+  const isMessage = variant === 'message';
+  const mw = isMessage ? Math.min(316, app.width - 32) : 186;
+  const mh = isMessage ? 80 : items.length * 41 + 12;
+  if (isMessage) menu.style.width = mw + 'px';
+  let left = isMessage ? (app.width - mw) / 2 : (align === 'right' ? r.right - app.left - mw : r.left - app.left);
   left = Math.max(10, Math.min(left, app.width - mw - 10));
-  let top = r.bottom - app.top + 6;
-  if (top + mh > app.height - 20) top = Math.max(20, r.top - app.top - mh - 6);
+  let top = isMessage ? r.top - app.top - mh - 12 : r.bottom - app.top + 6;
+  if (isMessage && top < 76) top = r.bottom - app.top + 12;
+  if (top < 20 || top + mh > app.height - 20) top = Math.max(20, Math.min(r.bottom - app.top + 12, app.height - mh - 20));
   menu.style.left = left + 'px'; menu.style.top = top + 'px';
 
   const remove = () => {
     menu.classList.remove('show');
+    anchorEl.classList.remove('v2-menu-target');
     wrap.querySelector('.sheet-mask').style.opacity = '0';
     setTimeout(() => { wrap.remove(); if (!root.children.length) root.classList.remove('open'); }, 180);
   };
@@ -268,7 +277,15 @@ export function avatarHtml(person = {}, cls = '', extraStyle = '') {
   const img = person.avatar || person.avatarImg;
   const style = `background:${hexToRgba(color, .16)};color:${color};${extraStyle}`;
   if (img) return `<span class="avatar ${cls}" style="${extraStyle}"><img src="${esc(img)}" alt="${esc(name)}"></span>`;
-  return `<span class="avatar ${cls}" style="${style}">${emoji ? esc(emoji) : esc(name.slice(0, 1))}</span>`;
+  const isRole = name === '阿岛' || emoji === '🌿';
+  const isCall = String(cls).includes('call');
+  const isMeMessage = String(cls).includes('me-avatar');
+  const robot = '<svg class="avatar-vector" viewBox="0 0 80 80" aria-hidden="true"><rect x="2" y="2" width="76" height="76" rx="22" fill="#8ED125"/><ellipse cx="29" cy="34" rx="10" ry="12" fill="#fff"/><ellipse cx="52" cy="34" rx="10" ry="12" fill="#fff"/><circle cx="31" cy="35" r="4" fill="#2E2E2E"/><circle cx="50" cy="35" r="4" fill="#2E2E2E"/><path d="M28 52c7 8 18 8 25 0" fill="none" stroke="#2E2E2E" stroke-width="4" stroke-linecap="round"/></svg>';
+  const human = '<svg class="avatar-vector" viewBox="0 0 96 96" aria-hidden="true"><circle cx="48" cy="48" r="48" fill="#E3F4C8"/><path d="M15 96c2-23 15-34 33-34s31 11 33 34" fill="#8ED125"/><path d="M39 57h18v15H39z" fill="#EFC6A7"/><circle cx="48" cy="41" r="24" fill="#F4D3B8"/><path d="M24 42C22 21 34 11 49 11c18 0 28 13 25 35-6-4-11-11-13-19-8 9-20 14-37 15Z" fill="#2E2E2E"/><circle cx="39" cy="43" r="2.3" fill="#2E2E2E"/><circle cx="57" cy="43" r="2.3" fill="#2E2E2E"/><path d="M42 52c4 3 8 3 12 0M31 72c9 8 25 8 34 0" fill="none" stroke="#2E2E2E" stroke-width="2.2" stroke-linecap="round"/></svg>';
+  if (isMeMessage) return `<span class="avatar ${cls}" style="${extraStyle}">${esc(name.slice(0, 1))}</span>`;
+  if (isRole && !isCall) return `<span class="avatar role-avatar ${cls}" style="${extraStyle}">${robot}</span>`;
+  if (isRole || emoji === '🌙') return `<span class="avatar human-avatar ${cls}" style="${extraStyle}">${human}</span>`;
+  return `<span class="avatar ${cls}" style="${style}">${esc(name.slice(0, 1))}</span>`;
 }
 
 /* ---------------- 其他 ---------------- */

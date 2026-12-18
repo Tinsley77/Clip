@@ -1,9 +1,9 @@
 /* =========================================================
    夹子 · 间距与排版规范（v2.0 · 2026-12-01 落地）
    参考：Apple HIG / WeUI / Material 3 / Ant Design Mobile
-   字号：36 / 30 / 24 / 20 / 17 / 16 / 13 / 12 / 11
+   字号：32 / 24 / 18 / 16 / 15 / 14 / 12
    字重：400 / 500 / 600 / 700
-   间距：4/8/12/16/20/24/32；页面 20（小屏 16）
+   间距：4/8/12/16/20/24/32；页面 16（聊天内容区 20）
    ========================================================= */
 :root{
   --s-1:4px;  --s-2:8px;  --s-3:12px; --s-4:16px;
@@ -44,7 +44,7 @@
 .page-body.pad{padding:var(--s-1) var(--page-x) var(--s-7)}
 .section{margin:0 var(--page-x) var(--s-5)}
 .section-head{margin:var(--s-6) 2px var(--s-3)}
-.section-title{font-size:12.5px}
+.section-title{font-size:14px}
 .section-link{font-size:var(--font-foot)}
 
 /* ---------------- 卡片与列表 ---------------- */
@@ -82,8 +82,8 @@
 .cal-grid{row-gap:var(--s-2)}
 .day{padding:2px 0 3px;border-radius:14px;gap:0;min-height:64px;transition:background .16s var(--ease),box-shadow .16s var(--ease)}
 .day .num{width:auto;height:28px;line-height:28px;font-size:18px;border:0;background:transparent;border-radius:0}
-.day .sub{font-size:10px;line-height:13px;height:13px}
-.day .cnt{font-size:9.5px;line-height:14px;height:14px;padding:0 5px;margin-top:1px}
+.day .sub{font-size:12px;line-height:13px;height:13px}
+.day .cnt{font-size:12px;line-height:14px;height:14px;padding:0 5px;margin-top:1px}
 .day.today{box-shadow:inset 0 0 0 1.5px var(--brand)}
 .day.today .num{color:var(--brand);border:0}
 .day.today .sub{color:var(--brand)}
@@ -95,25 +95,25 @@
 .day.other .num{color:#c3ccd9}
 .cal-foot{padding:10px 0 var(--s-1)}
 .board-list{padding:10px var(--page-x) calc(104px + var(--safe-bottom))}
-.board-list .date-head{padding:14px 2px var(--s-2);font-size:12.5px}
+.board-list .date-head{padding:14px 2px var(--s-2);font-size:14px}
 .note{padding:var(--s-4) var(--s-4) var(--s-3);border-radius:var(--radius-card);gap:var(--s-3);margin-bottom:var(--s-3);box-shadow:var(--shadow-card);text-wrap:pretty}
 .note .ava .avatar{width:46px;height:46px}
-.note .text{font-size:15.5px;line-height:1.8;text-wrap:pretty}
-.note .foot{font-size:10.5px;padding-top:10px}
+.note .text{font-size:16px;line-height:1.8;text-wrap:pretty}
+.note .foot{font-size:12px;padding-top:10px}
 .fab-col{right:var(--page-x);bottom:calc(var(--s-5) + var(--safe-bottom))}
 .year-sheet{margin:6px var(--s-4) 0;padding:var(--s-5) var(--s-4) calc(96px + var(--safe-bottom));border-radius:24px 24px 0 0}
 .year-hint{padding:0 0 14px}
 .year-grid{gap:26px var(--s-3)}
-.mini-week{font-size:9.5px}
+.mini-week{font-size:12px}
 .mini-month h4{font-size:16px;margin-bottom:9px}
-.mini-day{height:24px;font-size:11px}
+.mini-day{height:24px;font-size:12px}
 .msgfeed{padding:var(--s-1) var(--page-x) calc(104px + var(--safe-bottom))}
-.msgfeed .date-head{padding:14px 2px 9px;font-size:12.5px}
+.msgfeed .date-head{padding:14px 2px 9px;font-size:14px}
 
 /* ---------------- 信封 ---------------- */
 .letters-hero{padding:var(--s-1) var(--page-x) 0}
 .letters-avatar{display:flex;justify-content:center;margin:0 auto;padding:0;border:0;background:none;border-radius:28px}
-.letters-hero .avatar{width:88px;height:88px;margin:var(--s-2) auto var(--s-3);border-radius:28px;font-size:30px}
+.letters-hero .avatar{width:88px;height:88px;margin:var(--s-2) auto var(--s-3);border-radius:28px;font-size:32px}
 .letters-hero .lh-name{font-size:var(--font-title3);letter-spacing:0}
 .letters-hero .lh-sub{font-size:var(--font-caption);margin-top:var(--s-1)}
 .letters-tabs{gap:56px;padding:var(--s-5) var(--page-x) 0}
@@ -132,13 +132,13 @@
 .letter-read .lr-scroll{padding:0 var(--page-x) calc(var(--s-7) + var(--safe-bottom))}
 .read-hero{padding:var(--s-2) 2px var(--s-4);gap:var(--s-3)}
 .read-hero h1{font-size:var(--font-title1)}
-.read-hero .sub{font-size:12.5px;margin-top:var(--s-2)}
+.read-hero .sub{font-size:14px;margin-top:var(--s-2)}
 .letter-paper{padding:22px var(--s-5) var(--s-4);border-radius:24px}
 .letter-paper .lp-body{font-size:var(--font-read);line-height:var(--lh-read)}
 .read-actions{margin-top:var(--s-6)}
 .compose-hero{padding:2px var(--page-x) var(--s-3)}
 .compose-hero h1{font-size:var(--font-title1);line-height:1.25}
-.compose-hero .ch-sub{font-size:12.5px;margin-top:var(--s-2)}
+.compose-hero .ch-sub{font-size:14px;margin-top:var(--s-2)}
 .compose-body{padding:0 var(--page-x) calc(var(--s-6) + var(--safe-bottom))}
 .compose-paper{padding:var(--s-5) 18px 14px;border-radius:24px}
 .compose-attach{padding:var(--s-5) 6px var(--s-2)}
@@ -157,13 +157,13 @@
 .stats{margin:var(--s-5) 22px 6px}
 .stats.two{justify-content:center;gap:52px}
 .stats.two .stat{flex:0 1 128px}
-.stat b{font-size:30px}
+.stat b{font-size:32px}
 .stat span{font-size:var(--font-caption)}
 .stats-caption{margin:0 22px}
 .prof-sheet{margin:var(--s-4) var(--page-x) 0;padding:var(--s-4) var(--s-4) calc(28px + var(--safe-bottom));border-radius:24px 24px 0 0}
 .prof-toolbar{gap:var(--s-2);margin-bottom:var(--s-2)}
 .arc-item{padding:var(--s-4) 4px}
-.arc-body{font-size:14.5px;line-height:1.75;margin-top:10px}
+.arc-body{font-size:15px;line-height:1.75;margin-top:10px}
 .arc-acts{margin-top:var(--s-3)}
 
 /* ---------------- 字卡 / 造词 ---------------- */
@@ -182,7 +182,7 @@
 .settings-scroll{padding:var(--s-2) var(--page-x) var(--s-7)}
 .set-group,.param-card{border-radius:var(--radius-card);margin-bottom:var(--s-3);box-shadow:var(--shadow-card)}
 .set-row,.set-line{padding:15px var(--s-4);gap:var(--s-3)}
-.set-row .sr-title,.set-line .sl-title{font-size:14.5px;line-height:var(--lh-body)}
+.set-row .sr-title,.set-line .sl-title{font-size:15px;line-height:var(--lh-body)}
 .set-row .sr-sub,.set-line .sl-sub{font-size:var(--font-foot);line-height:1.5;margin-top:3px}
 .param-card{padding:var(--s-4)}
 .param-card .p-title{font-size:14px}
@@ -208,8 +208,8 @@
 .drawer{padding:calc(var(--s-4) + var(--safe-top)) 14px 0}
 .drawer-group{margin-bottom:var(--s-3);border-radius:var(--radius-card)}
 .drawer-item{padding:var(--s-3) 14px;gap:var(--s-3)}
-.drawer-item .di-title{font-size:15.5px}
-.drawer-item .di-sub{font-size:11.5px;margin-top:2px}
+.drawer-item .di-title{font-size:16px}
+.drawer-item .di-sub{font-size:12px;margin-top:2px}
 .drawer-foot{padding:14px;padding-bottom:calc(14px + var(--safe-bottom));margin:0 -14px}
 
 /* ---------------- 浮层 ---------------- */
@@ -218,8 +218,8 @@
 .sheet-title{font-size:18px}
 .sheet-actions .act{height:52px;border-radius:var(--radius-ctl);padding:0 var(--s-4)}
 .dialog{padding:var(--s-6) var(--s-5) var(--s-4)}
-.dialog h3{font-size:17px}
-.dialog p{font-size:13.5px;line-height:1.6;margin-top:var(--s-2)}
+.dialog h3{font-size:16px}
+.dialog p{font-size:14px;line-height:1.6;margin-top:var(--s-2)}
 .dialog .dlg-actions{margin-top:var(--s-5)}
 .toast-root{bottom:calc(90px + var(--safe-bottom))}
 
@@ -393,13 +393,13 @@ body{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
 /* 小屏收紧，避免 360 下换行 */
 @media (max-width:382px){
   .composer .tool{font-size:12px;padding:0 9px;gap:4px}
-  .composer .send{font-size:13px;padding:0 11px}
-  .appbar-title{font-size:28px}
-  .board-month{font-size:28px}
-  .compose-hero h1,.read-hero h1{font-size:28px}
-  .cards .appbar-actions .pill{font-size:11.5px;padding:0 8px}
-  .note .text,.arc-body{font-size:15.5px}
+  .composer .send{font-size:14px;padding:0 11px}
+  .appbar-title{font-size:24px}
+  .board-month{font-size:24px}
+  .compose-hero h1,.read-hero h1{font-size:24px}
+  .cards .appbar-actions .pill{font-size:12px;padding:0 8px}
+  .note .text,.arc-body{font-size:16px}
   .set-row .sr-title,.set-line .sl-title{font-size:15px}
   .param-card .p-title{font-size:18px}
-  .sheet-title{font-size:22px}
+  .sheet-title{font-size:24px}
 }

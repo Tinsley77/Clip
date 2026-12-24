@@ -483,7 +483,7 @@ function seedData() {
     ai: seedAi(roles),
     settings: {
       chat: {
-        quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true,
+        quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true,
         replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: 's',
       },
       board: { dailyTime: '21:30', cardMin: 1, cardMax: 3, proactiveExtra: false, plans: [] },
@@ -569,7 +569,7 @@ function migrateV11(old) {
   const settings = {
     chat: {
       quote: oldChat.quote !== false, readReceipt: oldChat.readReceipt !== false, receiptStyle: oldChat.receiptStyle === 'icon' ? 'icon' : 'text',
-      readNoReply: oldChat.readNoReply !== false, typing: oldChat.typing !== false,
+      readNoReply: oldChat.readNoReply !== false, typing: oldChat.typing !== false, callIncoming: oldChat.callIncoming !== false,
       replyCount: ['1', '2', '3', 'random'].includes(String(oldChat.replyCount)) ? String(oldChat.replyCount) : 'random',
       cardMin: clamp(Number(oldChat.cardMin) || 1, 1, 6), cardMax: clamp(Number(oldChat.cardMax) || 2, 1, 6),
       waitMin: clamp(Number(oldChat.waitMin) || 1, 1, 120), waitMax: clamp(Number(oldChat.waitMax) || 15, 1, 120),
@@ -647,7 +647,7 @@ function normalizeLoaded(d) {
   d.settings = d.settings || {};
   const legacyChat = d.settings.chat && typeof d.settings.chat === 'object' ? d.settings.chat : {};
   const needWaitScale = legacyChat.waitUnit !== 's';
-  d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: 's' }, ...legacyChat };
+  d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true, replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: 's' }, ...legacyChat };
   if (needWaitScale) {
     // 老数据里等待区间以「分钟」存储，统一换算成「秒」，最小支持 1 秒。
     // 但必须确认值确实像「分钟」：早期版本已经把秒写进去了却没写 waitUnit，

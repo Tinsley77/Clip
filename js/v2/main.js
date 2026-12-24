@@ -2,8 +2,9 @@ import { db, dbReady, save, displayRole, compactMediaStorage } from './store.js'
 import { start, route, go } from '../router.js';
 import { bus } from '../bus.js';
 import { toast } from '../ui.js';
-import { bootEngine, fastForward, tick } from './engine.js';
+import { bootEngine, fastForward, tick, refreshAiConfigReminder } from './engine.js';
 import { mountCallOverlay } from './shell.js';
+import { refreshCallScheduler } from './call-session.js';
 import { maybeAutoBackup, runReminderIfDue } from './data.js';
 
 import Home, { SendCollectionView } from './views/home.js';
@@ -103,6 +104,16 @@ window.addEventListener('offline', () => toast('网络不可用，AI 请求会�
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 window.addEventListener('pagehide', () => save(true));
 
+// 可视高度兜底：部分安卓 webview 的 100vh/100dvh 取值偏大，把整屏高度算进容器，
+// 导致底部输入框工具行被屏幕边缘遮住。这里用实际可视高度回填 --app-h，CSS 取两者较小值。
+function syncAppHeight() {
+  const h = window.innerHeight;
+  if (h > 0) document.documentElement.style.setProperty('--app-h', h + 'px');
+}
+syncAppHeight();
+window.addEventListener('resize', syncAppHeight);
+window.addEventListener('orientationchange', syncAppHeight);
+
 (async function boot() {
   try {
     await dbReady;
@@ -112,7 +123,9 @@ window.addEventListener('pagehide', () => save(true));
   }
   start();
   mountCallOverlay();
+  refreshCallScheduler();
   if (typeof window.__removeBootSplash === 'function') window.__removeBootSplash();
+  refreshAiConfigReminder(true);
   window.__clip = { db, go, save, fastForward, tick };
 
   setTimeout(() => {

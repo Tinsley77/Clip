@@ -2,7 +2,7 @@ import {
   db, save, activeRole, memoriesFor, updateMemory, deleteMemory, roleById, keyInfo,
   activateModel, modelKeyInfo, getModelKey, setModelKey, setModelKeyRetention, clearModelKey,
 } from '../store.js';
-import { retryFailure } from '../engine.js';
+import { retryFailure, refreshAiConfigReminder } from '../engine.js';
 import { chatCompletion } from '../ai-client.js';
 import { go, back } from '../../router.js';
 import { toast, openSheet, confirmDialog, emptyState, avatarHtml } from '../../ui.js';
@@ -87,7 +87,7 @@ export function AiAgentView(root) {
         <div class="v2-ai-hero-tags"><span>聊天输出</span><span>人设与记忆</span><span>失败记录</span></div>
       </div>
       <div class="v2-ai-switch-row">
-        <div><b>AI 智能体开关</b><span>当前角色：${esc(role.name)} · 开启后消息页不走主字卡</span></div>
+        <div><b>AI 智能体开关</b><span>当前角色：${esc(role.name)} · 开启后优先使用聊天模型；未配置时仍走主字卡</span></div>
         <button class="switch ${c.enabled ? 'on' : ''}" id="aiPageToggle" aria-label="AI 智能体开关"></button>
       </div>
       <div class="v2-section-label">聊天模型</div>
@@ -108,7 +108,9 @@ export function AiAgentView(root) {
   root.querySelector('#aiPageToggle').onclick = () => {
     db.data.ai.chat.enabled = !db.data.ai.chat.enabled; save();
     root.querySelector('#aiPageToggle').classList.toggle('on', db.data.ai.chat.enabled);
-    toast(db.data.ai.chat.enabled ? 'AI 智能体已开启' : 'AI 智能体已关闭', { ic: 'sparkles' });
+    const on = db.data.ai.chat.enabled;
+    toast(on ? 'AI 智能体已开启' : 'AI 智能体已关闭', { ic: 'sparkles' });
+    refreshAiConfigReminder(on);
   };
   return () => {};
 }
@@ -163,6 +165,7 @@ function modelListPage(root, kind) {
       if (activateModel(kind, b.dataset.select)) {
         draw();
         toast('已切换模型', { ic: 'check' });
+        if (kind === 'chat') refreshAiConfigReminder();
       }
     });
     host.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
@@ -250,6 +253,7 @@ function modelConnectionPage(root, kind, ctx) {
       clearModelKey(kind, existing.id);
       draft.key = '';
       toast('密钥已清除', { ic: 'trash' });
+      if (isChat) refreshAiConfigReminder();
       draw();
     };
     root.querySelector('#testConnection').onclick = async () => {
@@ -326,6 +330,7 @@ function modelConnectionPage(root, kind, ctx) {
         save();
       }
       toast('模型设置已保存', { ic: 'check' });
+      if (isChat) refreshAiConfigReminder();
       back(routes.list);
     };
   };

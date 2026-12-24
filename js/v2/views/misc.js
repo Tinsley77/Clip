@@ -4,7 +4,7 @@ import { go, back } from '../../router.js';
 import { toast, emptyState, avatarHtml } from '../../ui.js';
 import { icon } from '../../icons.js';
 import { esc, highlight, fmtDateTime, ymd, hm } from '../../util.js';
-import { startCall, hangupCall, getCall } from '../call-session.js';
+import { startCall, hangupCall, getCall, setCallMinimized } from '../call-session.js';
 
 export function SearchView(root) {
   const role = activeRole();
@@ -97,8 +97,8 @@ export function CallView(root) {
     const sec = st.seconds || 0;
     const mm = String(Math.floor(sec / 60)).padStart(2, '0');
     const ss = String(sec % 60).padStart(2, '0');
-    const status = st.state === 'calling' ? '正在呼叫…' : st.state === 'connected' ? `${mm}:${ss}` : st.state === 'rejected' ? '对方拒绝了通话' : st.state === 'missed' ? '未接听' : st.state === 'cancelled' ? '已取消' : '通话结束';
-    const sub = st.state === 'calling' ? '等待对方接听，通话内容不会自动录音' : st.state === 'connected' ? '正在通话' : '';
+    const status = st.state === 'calling' ? '正在呼叫…' : st.state === 'connected' ? `${mm}:${ss}` : st.state === 'incoming' ? '来电' : st.state === 'rejected' ? '对方拒绝了通话' : st.state === 'missed' ? '未接听' : st.state === 'cancelled' ? '已取消' : '通话结束';
+    const sub = st.state === 'calling' ? '等待对方接听，通话内容不会自动录音' : st.state === 'connected' ? '正在通话' : st.state === 'incoming' ? '接听或拒接这通来电' : '';
     const endLabel = st.state === 'calling' ? '取消呼叫' : '结束通话';
     root.innerHTML = `<div class="v2-call-page">
       <div class="v2-call-top">
@@ -116,7 +116,7 @@ export function CallView(root) {
         <div class="v2-call-endlabel">${esc(endLabel)}</div>
       </div>
     </div>`;
-    root.querySelector('#callMin').onclick = () => back('/home');
+    root.querySelector('#callMin').onclick = () => { setCallMinimized(true); back('/home'); };
     root.querySelector('#callHang').onclick = () => { hangupCall(); };
     if (['rejected', 'missed', 'ended', 'cancelled'].includes(st.state) && !backTimer) {
       backTimer = setTimeout(() => { if (location.hash.includes('/call')) back('/home'); }, 1100);

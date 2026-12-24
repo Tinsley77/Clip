@@ -5,6 +5,7 @@ import {
 } from './store.js';
 import { chatCompletion, AiError, parseJsonLoose } from './ai-client.js';
 import { bus } from '../bus.js';
+import { toast } from '../ui.js';
 import { rand, randInt, pick, shuffle, uid, ymd, hm, clamp } from '../util.js';
 
 export const typingState = {};
@@ -97,7 +98,7 @@ export function pushPoke(roleId = db.data.activeRoleId, text = '戳了戳{target
   return sendAction(roleId, text, 'me');
 }
 
-function chatConfigReady() {
+export function chatConfigReady() {
   const c = db.data.ai.chat || {};
   const model = String(c.customModelId || c.model || '').trim();
   if (!c.baseUrl) return { ok: false, reason: CHAT_FAILURE_REASONS.NO_URL, model };
@@ -110,6 +111,56 @@ function chatConfigReady() {
   return { ok: true, model, baseUrl: c.baseUrl, apiKey: key };
 }
 
+// AI 智能体已开启但聊天配置不完整时，回复自动回退字卡；同时按 10 分钟节流提醒。
+const AI_CONFIG_REMINDER_MS = 10 * 60 * 1000;
+const AI_CONFIG_REMINDER_TEXT = '当前未配置聊天模型，如不使用关闭将不会触发提醒';
+let aiConfigReminderTimer = null;
+let aiConfigReminderAt = 0;
+
+function aiConfigReminderNeeded() {
+  if (!db.data.ai?.chat?.enabled) return false;
+  return !chatConfigReady().ok;
+}
+function showAiConfigReminder() {
+  if (!aiConfigReminderNeeded()) return;
+  aiConfigReminderAt = Date.now();
+  toast(AI_CONFIG_REMINDER_TEXT, { ic: 'alertCircle', ms: 5200 });
+}
+function armAiConfigReminder() {
+  clearTimeout(aiConfigReminderTimer);
+  aiConfigReminderTimer = null;
+  if (!aiConfigReminderNeeded()) {
+    aiConfigReminderAt = 0;
+    return;
+  }
+  const wait = aiConfigReminderAt
+    ? Math.max(1000, AI_CONFIG_REMINDER_MS - (Date.now() - aiConfigReminderAt))
+    : 1000;
+  aiConfigReminderTimer = setTimeout(() => {
+    aiConfigReminderTimer = null;
+    if (!aiConfigReminderNeeded()) {
+      aiConfigReminderAt = 0;
+      return;
+    }
+    if (!aiConfigReminderAt || Date.now() - aiConfigReminderAt >= AI_CONFIG_REMINDER_MS) {
+      showAiConfigReminder();
+    }
+    armAiConfigReminder();
+  }, wait);
+}
+export function refreshAiConfigReminder(showNow = false) {
+  if (!aiConfigReminderNeeded()) {
+    clearTimeout(aiConfigReminderTimer);
+    aiConfigReminderTimer = null;
+    aiConfigReminderAt = 0;
+    return;
+  }
+  if (showNow || !aiConfigReminderAt || Date.now() - aiConfigReminderAt >= AI_CONFIG_REMINDER_MS) {
+    showAiConfigReminder();
+  }
+  armAiConfigReminder();
+}
+
 function resolveReplyCount(v) {
   if (v === 'random' || !v) return randInt(1, 3);
   return clamp(Number(v) || 1, 1, 3);
@@ -120,18 +171,17 @@ function scheduleReplyForMessage(msg) {
   const roleId = msg.roleId;
   const st = db.data.settings.chat;
   const aiMode = !!db.data.ai.chat.enabled;
+  let useAi = false;
 
-  if (!aiMode && !mainCards().length) {
+  if (aiMode) {
+    const ready = chatConfigReady();
+    if (ready.ok) useAi = true;
+    else refreshAiConfigReminder();
+  }
+  if (!useAi && !mainCards().length) {
     const ev = addSystemEvent(roleId, 'no_cards', { reason: '无字卡 · 主字卡为空或全部不可用' });
     emitMsg(ev); save();
     return;
-  }
-  if (aiMode) {
-    const ready = chatConfigReady();
-    if (!ready.ok) {
-      createChatFailure(roleId, msg, ready.reason, '', ready.model || '', { mode: 'ai', replyCount: resolveReplyCount(st.replyCount), quoteId: msg.quoteId || null });
-      return;
-    }
   }
   if (st.readNoReply && msg.kind !== 'action' && Math.random() < 0.2) return;
   const replyCount = resolveReplyCount(st.replyCount);
@@ -140,7 +190,7 @@ function scheduleReplyForMessage(msg) {
     id: uid('job'), type: 'chat_reply', roleId, dueAt: now() + waitSeconds * 1000,
     status: 'pending', createdAt: now(),
     payload: {
-      messageId: msg.id, mode: aiMode ? 'ai' : 'cards', replyCount,
+      messageId: msg.id, mode: useAi ? 'ai' : 'cards', replyCount,
       cardMin: clamp(Number(st.cardMin) || 1, 1, 6), cardMax: clamp(Number(st.cardMax) || 2, 1, 6),
       waitSeconds, quoteId: msg.quoteId || null,
     },
@@ -266,7 +316,17 @@ async function processChatJob(job) {
         return;
       }
     }
-    if (job.payload.mode === 'cards') {
+    let mode = job.payload.mode === 'cards' ? 'cards' : 'ai';
+    let ready = null;
+    if (mode === 'ai') {
+      ready = chatConfigReady();
+      if (!ready.ok) {
+        refreshAiConfigReminder();
+        mode = 'cards';
+        job.payload.mode = 'cards';
+      }
+    }
+    if (mode === 'cards') {
       if (!mainCards().length) {
         const ev = addSystemEvent(roleId, 'no_cards', { reason: '无字卡 · 主字卡为空或全部不可用' });
         emitMsg(ev); save(); job.status = 'failed'; return;
@@ -280,13 +340,9 @@ async function processChatJob(job) {
         emitMsg(ta);
         addWordBank(roleId, text);
       }
+      if (job.payload.retryOf) updateFailure(job.payload.retryOf, { status: 'resolved', resolvedAt: now() });
       job.status = 'done'; job.doneAt = now(); save();
       return;
-    }
-    const ready = chatConfigReady();
-    if (!ready.ok) {
-      createChatFailure(roleId, msg, ready.reason, '', ready.model || '', job.payload);
-      job.status = 'failed'; save(); return;
     }
     const messages = buildChatMessages(roleId, msg, job.payload.replyCount);
     const aiRole = db.data.ai.roles?.[roleId] || {};

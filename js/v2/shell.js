@@ -1,5 +1,5 @@
 import {
-  db, save, activeRole, setActiveRole, unreadBoard, unreadLetters, storageUsed, roleById, statusCard, keyInfo, clearAllData, flushSave,
+  db, save, activeRole, setActiveRole, unreadBoard, unreadLetters, storageUsed, roleById, statusCard, clearAllData, flushSave,
   deleteRole, roleDeleteStats,
 } from './store.js';
 import { bus } from '../bus.js';
@@ -8,7 +8,8 @@ import { toast, openSheet, avatarHtml, confirmDialog } from '../ui.js';
 import { icon } from '../icons.js';
 import { esc, fmtBytes, fmtRelDay } from '../util.js';
 import { exportSnapshotFile, backupToWebdav, openImportPicker } from './data.js';
-import { getCall, hangupCall } from './call-session.js';
+import { getCall, hangupCall, setCallMinimized, acceptIncomingCall, rejectIncomingCall } from './call-session.js';
+import { refreshAiConfigReminder } from './engine.js';
 
 function modelName() {
   const c = db.data.ai.chat || {};
@@ -205,10 +206,7 @@ export function openDrawer() {
     drawer.querySelector('#drawerAiToggle').classList.toggle('on', on);
     bus.emit('ai:toggle', on);
     toast(on ? 'AI 智能体已开启' : 'AI 智能体已关闭，消息回到主字卡', { ic: 'sparkles' });
-    if (on) {
-      const info = keyInfo('chat');
-      if (!info.configured) toast('还没有配置聊天 API 密钥，AI 回复会失败', { ic: 'info', ms: 3200 });
-    }
+    refreshAiConfigReminder(on);
   };
   drawer.querySelector('#drawerImport').onclick = () => { close(); openImportPicker(); };
   drawer.querySelector('#drawerExport').onclick = () => { exportSnapshotFile(); };
@@ -265,35 +263,277 @@ export function mountCallOverlay() {
     host.className = 'call-overlay-root';
     app.appendChild(host);
   }
-  const render = state => {
-    const route = parseHash().path;
-    if (!state || !['calling', 'connected'].includes(state.state) || route === '/call') {
-      host.innerHTML = '';
-      host.hidden = true;
-      return;
-    }
-    host.hidden = false;
-    const role = roleById(state.roleId) || { name: 'TA', emoji: '·', color: '#8a94a6' };
-    const sec = state.seconds || 0;
-    const mm = String(Math.floor(sec / 60)).padStart(2, '0');
-    const ss = String(sec % 60).padStart(2, '0');
-    host.innerHTML = `<div class="v2-call-overlay" data-call-open>
-      <div class="v2-call-overlay-top"><span></span></div>
-      ${avatarHtml(role, 'v2-call-overlay-avatar')}
-      <div class="v2-call-overlay-name">${esc(role.name)}</div>
-      <div class="v2-call-overlay-time ${state.state === 'calling' ? 'calling' : ''}">${state.state === 'calling' ? '正在呼叫…' : `${mm}:${ss}`}</div>
-      <div class="v2-call-overlay-status">${state.state === 'calling' ? '等待对方接听' : '正在通话'}</div>
-      <button class="v2-call-end" data-call-end aria-label="结束通话">${icon('phone')}</button>
+  host.hidden = false;
+  host.innerHTML = `
+    <div class="v2-call-float" id="callFloat" hidden>
+      <div class="v2-call-float-head" id="callFloatHead">
+        <span class="v2-call-float-badge"><i></i><span id="callFloatTimer">呼叫中</span></span>
+        <div class="v2-call-float-tools">
+          <button class="v2-call-float-tool" id="callFloatMin" aria-label="最小化">${icon('minus')}</button>
+          <button class="v2-call-float-tool" id="callFloatFull" aria-label="全屏通话">${icon('scan')}</button>
+        </div>
+      </div>
+      <div class="v2-call-float-body" id="callFloatBody">
+        <div class="v2-call-float-ava" id="callFloatAva"></div>
+        <div class="v2-call-float-name" id="callFloatName"></div>
+        <div class="v2-call-float-status" id="callFloatStatus"></div>
+      </div>
+      <button class="v2-call-float-end" id="callFloatEnd" aria-label="结束通话">${icon('phone')}</button>
+      <div class="v2-call-float-resize" id="callFloatResize" aria-label="拖动调整窗口大小" role="presentation"></div>
+    </div>
+    <div class="v2-call-pill" id="callPill" hidden>
+      <div class="v2-call-pill-main" id="callPillMain" role="button" tabindex="0">
+        <span class="v2-call-pill-ava" id="callPillAva"></span>
+        <span class="v2-call-pill-info"><b id="callPillName"></b><small id="callPillTimer"></small></span>
+      </div>
+      <span class="v2-call-pill-dot"></span>
+      <button class="v2-call-pill-end" id="callPillEnd" aria-label="结束通话">${icon('phoneOff')}</button>
+    </div>
+    <div class="v2-call-incoming" id="callIncoming" hidden>
+      <div class="v2-call-incoming-card">
+        <div class="v2-call-incoming-ring"><div class="v2-call-incoming-ava" id="callIncomingAva"></div></div>
+        <div class="v2-call-incoming-title">语音来电</div>
+        <div class="v2-call-incoming-name" id="callIncomingName"></div>
+        <div class="v2-call-incoming-sub">正在呼叫你</div>
+        <div class="v2-call-incoming-actions">
+          <button class="v2-call-incoming-btn decline" id="callDecline" aria-label="拒接"><span class="v2-call-incoming-circle">${icon('phoneOff')}</span><span>拒接</span></button>
+          <button class="v2-call-incoming-btn accept" id="callAccept" aria-label="接听"><span class="v2-call-incoming-circle">${icon('phone')}</span><span>接听</span></button>
+        </div>
+      </div>
     </div>`;
-    host.querySelector('[data-call-open]').onclick = e => {
-      if (e.target.closest('[data-call-end]')) return;
-      go('/call');
-    };
-    host.querySelector('[data-call-end]').onclick = e => {
-      e.stopPropagation();
-      hangupCall();
+
+  const floatEl = host.querySelector('#callFloat');
+  const pillEl = host.querySelector('#callPill');
+  const incomingEl = host.querySelector('#callIncoming');
+  const floatTimer = host.querySelector('#callFloatTimer');
+  const floatAva = host.querySelector('#callFloatAva');
+  const floatName = host.querySelector('#callFloatName');
+  const floatStatus = host.querySelector('#callFloatStatus');
+  const pillAva = host.querySelector('#callPillAva');
+  const pillName = host.querySelector('#callPillName');
+  const pillTimer = host.querySelector('#callPillTimer');
+  const incomingAva = host.querySelector('#callIncomingAva');
+  const incomingName = host.querySelector('#callIncomingName');
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const hostW = () => host.clientWidth || app.clientWidth || 390;
+  const hostH = () => host.clientHeight || app.clientHeight || 844;
+  const WIN_KEY = 'clip.call.float.v1';
+  const PILL_KEY = 'clip.call.pill.v1';
+  const readGeom = (key, fallback) => {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) || 'null');
+      if (v && typeof v === 'object') return { ...fallback, ...v };
+    } catch {}
+    return { ...fallback };
+  };
+  const writeGeom = (key, geom) => { try { localStorage.setItem(key, JSON.stringify(geom)); } catch {} };
+  const winGeom = readGeom(WIN_KEY, { x: null, y: null, w: 280, h: 440 });
+  const pillGeom = readGeom(PILL_KEY, { x: null, y: null });
+  const winLimit = () => {
+    const W = hostW(), H = hostH();
+    return {
+      minW: Math.min(160, W - 16), maxW: Math.max(160, Math.min(600, W - 16)),
+      minH: Math.min(240, H - 16), maxH: Math.max(240, Math.min(800, H - 16)),
     };
   };
+  const applyWin = () => {
+    const W = hostW(), H = hostH();
+    const { minW, maxW, minH, maxH } = winLimit();
+    winGeom.w = clamp(Number(winGeom.w) || 280, minW, maxW);
+    winGeom.h = clamp(Number(winGeom.h) || 440, minH, maxH);
+    if (winGeom.x === null || winGeom.x === undefined || winGeom.x === '' || !Number.isFinite(Number(winGeom.x))) winGeom.x = W - winGeom.w - 12;
+    if (winGeom.y === null || winGeom.y === undefined || winGeom.y === '' || !Number.isFinite(Number(winGeom.y))) winGeom.y = 74;
+    winGeom.x = clamp(Number(winGeom.x), 8, Math.max(8, W - winGeom.w - 8));
+    winGeom.y = clamp(Number(winGeom.y), 8, Math.max(8, H - winGeom.h - 8));
+    floatEl.style.width = `${winGeom.w}px`;
+    floatEl.style.height = `${winGeom.h}px`;
+    floatEl.style.left = `${winGeom.x}px`;
+    floatEl.style.top = `${winGeom.y}px`;
+  };
+  const applyPill = () => {
+    const W = hostW(), H = hostH();
+    const pw = pillEl.offsetWidth || 198;
+    const ph = pillEl.offsetHeight || 54;
+    if (pillGeom.x === null || pillGeom.x === undefined || pillGeom.x === '' || !Number.isFinite(Number(pillGeom.x))) pillGeom.x = W - pw - 14;
+    if (pillGeom.y === null || pillGeom.y === undefined || pillGeom.y === '' || !Number.isFinite(Number(pillGeom.y))) pillGeom.y = H - ph - 92;
+    pillGeom.x = clamp(Number(pillGeom.x), 8, Math.max(8, W - pw - 8));
+    pillGeom.y = clamp(Number(pillGeom.y), 8, Math.max(8, H - ph - 8));
+    pillEl.style.left = `${pillGeom.x}px`;
+    pillEl.style.top = `${pillGeom.y}px`;
+  };
+  const callRole = state => roleById(state.roleId) || activeRole() || { name: 'TA', emoji: '·', color: '#8a94a6' };
+  const callClock = state => {
+    const sec = state.seconds || 0;
+    return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+  };
+
+  // 悬浮通话窗口：拖动标题、拖右下角或双指捏合调整大小
+  const pointers = new Map();
+  let gesture = null;
+  let suppressClickUntil = 0;
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const capture = id => { try { floatEl.setPointerCapture(id); } catch {} };
+  const onDown = e => {
+    if (e.target.closest('button')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const arr = [...pointers.values()];
+      gesture = { type: 'pinch', startDist: distance(arr[0], arr[1]), w: winGeom.w, h: winGeom.h };
+      suppressClickUntil = Date.now() + 300;
+      for (const id of pointers.keys()) capture(id);
+      e.preventDefault();
+      return;
+    }
+    if (pointers.size !== 1) return;
+    if (e.target.closest('#callFloatHead')) {
+      gesture = { type: 'drag', id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: winGeom.x, oy: winGeom.y, moved: false };
+      capture(e.pointerId);
+    } else if (e.target.closest('#callFloatResize')) {
+      gesture = { type: 'resize', id: e.pointerId, sx: e.clientX, sy: e.clientY, w: winGeom.w, h: winGeom.h, moved: false };
+      capture(e.pointerId);
+    }
+  };
+  const onMove = e => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (gesture && gesture.type === 'pinch') {
+      if (pointers.size < 2) return;
+      const arr = [...pointers.values()];
+      const scale = distance(arr[0], arr[1]) / (gesture.startDist || 1);
+      const { minW, maxW, minH, maxH } = winLimit();
+      winGeom.w = clamp(gesture.w * scale, minW, maxW);
+      winGeom.h = clamp(gesture.h * scale, minH, maxH);
+      suppressClickUntil = Date.now() + 260;
+      applyWin();
+      e.preventDefault();
+      return;
+    }
+    if (!gesture || gesture.id !== e.pointerId) return;
+    const dx = e.clientX - gesture.sx;
+    const dy = e.clientY - gesture.sy;
+    if (Math.abs(dx) + Math.abs(dy) > 4) {
+      gesture.moved = true;
+      suppressClickUntil = Date.now() + 240;
+    }
+    if (gesture.type === 'drag') {
+      winGeom.x = gesture.ox + dx;
+      winGeom.y = gesture.oy + dy;
+      applyWin();
+    } else if (gesture.type === 'resize') {
+      winGeom.w = gesture.w + dx;
+      winGeom.h = gesture.h + dy;
+      applyWin();
+    }
+  };
+  const onUp = e => {
+    pointers.delete(e.pointerId);
+    if (gesture && gesture.type === 'pinch') {
+      if (pointers.size < 2) { writeGeom(WIN_KEY, winGeom); gesture = null; }
+      return;
+    }
+    if (gesture && gesture.id === e.pointerId) {
+      if (gesture.moved) writeGeom(WIN_KEY, winGeom);
+      suppressClickUntil = Date.now() + 180;
+      gesture = null;
+    }
+  };
+  floatEl.addEventListener('pointerdown', onDown);
+  floatEl.addEventListener('pointermove', onMove);
+  floatEl.addEventListener('pointerup', onUp);
+  floatEl.addEventListener('pointercancel', onUp);
+
+  // 胶囊拖动
+  let pillDrag = null;
+  let pillMoved = false;
+  const applyPillNow = () => { applyPill(); writeGeom(PILL_KEY, pillGeom); };
+  pillEl.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    pillDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: pillGeom.x, oy: pillGeom.y };
+    pillMoved = false;
+    try { pillEl.setPointerCapture(e.pointerId); } catch {}
+  });
+  pillEl.addEventListener('pointermove', e => {
+    if (!pillDrag || pillDrag.id !== e.pointerId) return;
+    const dx = e.clientX - pillDrag.sx;
+    const dy = e.clientY - pillDrag.sy;
+    if (Math.abs(dx) + Math.abs(dy) > 3) {
+      pillMoved = true;
+      suppressClickUntil = Date.now() + 240;
+    }
+    if (pillMoved) {
+      pillGeom.x = pillDrag.ox + dx;
+      pillGeom.y = pillDrag.oy + dy;
+      applyPill();
+    }
+  });
+  const pillUp = e => {
+    if (!pillDrag || pillDrag.id !== e.pointerId) return;
+    if (pillMoved) applyPillNow();
+    pillDrag = null;
+  };
+  pillEl.addEventListener('pointerup', pillUp);
+  pillEl.addEventListener('pointercancel', pillUp);
+
+  host.querySelector('#callFloatMin').onclick = e => { e.stopPropagation(); setCallMinimized(true); };
+  host.querySelector('#callFloatEnd').onclick = e => { e.stopPropagation(); hangupCall(); };
+  host.querySelector('#callFloatFull').onclick = e => { e.stopPropagation(); go('/call'); };
+  floatEl.addEventListener('click', e => {
+    if (e.target.closest('button') || e.target.closest('#callFloatResize') || e.target.closest('#callFloatHead')) return;
+    if (Date.now() < suppressClickUntil) return;
+    go('/call');
+  });
+  pillEl.addEventListener('click', e => {
+    if (e.target.closest('#callPillEnd')) return;
+    if (Date.now() < suppressClickUntil) return;
+    setCallMinimized(false);
+  });
+  host.querySelector('#callPillEnd').onclick = e => { e.stopPropagation(); hangupCall(); };
+  host.querySelector('#callAccept').onclick = e => { e.stopPropagation(); acceptIncomingCall(); };
+  host.querySelector('#callDecline').onclick = e => { e.stopPropagation(); rejectIncomingCall(); };
+
+  const render = state => {
+    const s = state || getCall();
+    const route = parseHash().path;
+    const incoming = !!s && s.state === 'incoming';
+    incomingEl.hidden = !incoming;
+    if (incoming) {
+      floatEl.hidden = true;
+      pillEl.hidden = true;
+      const role = callRole(s);
+      incomingName.textContent = role.name;
+      incomingAva.innerHTML = avatarHtml(role, '');
+      return;
+    }
+    const active = !!s && ['calling', 'connected'].includes(s.state);
+    if (!active || route === '/call') {
+      floatEl.hidden = true;
+      pillEl.hidden = true;
+      return;
+    }
+    const role = callRole(s);
+    const calling = s.state === 'calling';
+    const clock = calling ? '呼叫中' : callClock(s);
+    floatEl.hidden = !!s.minimized;
+    pillEl.hidden = !s.minimized;
+    if (s.minimized) {
+      pillName.textContent = role.name;
+      pillTimer.textContent = clock;
+      pillAva.innerHTML = avatarHtml(role, '');
+      applyPill();
+    } else {
+      floatName.textContent = role.name;
+      floatTimer.textContent = clock;
+      floatStatus.textContent = calling ? '等待对方接听' : '正在通话';
+      floatAva.innerHTML = avatarHtml(role, '');
+      applyWin();
+    }
+  };
+  window.addEventListener('resize', () => {
+    if (!floatEl.hidden) applyWin();
+    if (!pillEl.hidden) applyPill();
+  });
   bus.on('call:state', render);
   window.addEventListener('clip:route', () => render(getCall()));
   render(getCall());

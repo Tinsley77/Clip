@@ -1,4 +1,4 @@
-const CACHE = 'clip-v2.0.86';
+const CACHE = 'clip-v2.0.94';
 const ASSETS = [
   './',
   './index.html',
@@ -28,10 +28,14 @@ const ASSETS = [
   './js/v2/views/settings-chat.js',
   './js/v2/views/settings-data.js',
   './js/v2/views/misc.js',
-  './icons/icon.svg',
+  './icons/icon-32.png',
+  './icons/icon-48.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/apple-touch-icon-180.png',
   './icons/icon-maskable-512.png',
+  './icons/splash-bg.jpg',
+  './icons/splash-name.png',
 ];
 
 self.addEventListener('install', e => {
@@ -58,6 +62,20 @@ self.addEventListener('fetch', e => {
         caches.open(CACHE).then(c => c.put('./index.html', copy)).catch(() => {});
         return res;
       }).catch(() => caches.match('./index.html').then(r => r || caches.match('./')))
+    );
+    return;
+  }
+
+  // 代码和样式优先联网，避免发布新版本后还从旧缓存里读旧逻辑
+  if (/\.(?:js|css)$/.test(url.pathname)) {
+    e.respondWith(
+      fetch(req).then(res => {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
+        }
+        return res;
+      }).catch(() => caches.match(req))
     );
     return;
   }

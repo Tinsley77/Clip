@@ -97,8 +97,8 @@ export default function Home(root) {
     if (!message.quoteId) return '';
     const q = getMessage(message.quoteId);
     if (!q) return '';
-    const qname = q.from === 'me' ? '我' : role.name;
-    return `<div class="v2-quote-block"><div class="v2-quote-head">${esc(qname)} · ${esc(hm(new Date(q.at)))}</div><div class="v2-quote-body">${esc((q.text || '（内容）').slice(0, 90))}</div></div>`;
+    const quoted = q.text || (q.kind === 'image' ? '图片' : (q.kind === 'sticker' ? '表情包' : '（内容）'));
+    return `<div class="v2-quote-block"><div class="v2-quote-body">${esc(String(quoted).slice(0, 140))}</div></div>`;
   }
 
   function statusHtml(m) {
@@ -142,11 +142,8 @@ export default function Home(root) {
       inner = `${quoteHtml}${m.image ? `<button class="v2-sticker-bubble" data-full-image data-full-name="${esc(m.text || '表情包')}"><img src="${esc(m.image)}" alt="${esc(m.text || '表情包')}" loading="lazy" decoding="async"></button>` : `<span>${esc(m.text || '表情包')}</span>`}`;
     } else if (m.kind === 'emoji') {
       inner = `${quoteHtml}<div class="v2-emoji-bubble">${esc(m.text)}</div>`;
-    } else if (m.kind === 'favorite') {
-      const c = m.meta?.collection || {};
-      inner = `${quoteHtml}<div class="v2-fav-bubble"><div class="v2-fav-label">${icon('bookmark')}${esc(collectionTypeText(c.type || 'message'))} · 收藏</div><div class="v2-fav-card">${c.title ? `<div class="v2-fav-title">${esc(c.title)}</div>` : ''}<div class="v2-fav-text">${esc(c.text || m.text || '')}</div></div></div>`;
     } else {
-      inner = `${quoteHtml}<div class="v2-bubble">${esc(m.text || '')}</div>`;
+      inner = `<div class="v2-bubble">${quoteHtml}<div class="v2-bubble-text">${esc(m.text || '')}</div></div>`;
     }
     return `<div class="msg-group ${isMe ? 'me' : 'ta'} v2-msg-group" data-mid="${m.id}">
       <button class="msg-avatar v2-msg-avatar" data-profile="${isMe ? 'me' : role.id}" aria-label="查看资料">${avatarHtml(who, `sm ${isMe ? 'me-avatar' : 'role-avatar'}`)}</button>
@@ -337,6 +334,7 @@ export default function Home(root) {
         <div class="v2-big-input-status"><span id="bigStatus">${q ? `引用：${esc((q.text || '').slice(0, 24))}` : '继续输入'}</span><span id="bigCount">${input.value.length} 字</span></div>`,
       footer: `<button class="btn" id="bigCancel">取消</button><button class="btn green" id="bigSend">${icon('send')}发送消息</button>`,
       onMount(api) {
+        api.el.insertAdjacentHTML('afterbegin', '<div class="v2-sheet-grab" id="bigGrab" aria-hidden="true"><i></i></div>');
         const ta = api.body.querySelector('#bigInput');
         const toggle = api.el.querySelector('#bigToggle');
         const toggleLabel = api.el.querySelector('#bigToggleLabel');
@@ -349,7 +347,11 @@ export default function Home(root) {
           const expanded = api.el.classList.contains('expanded');
           title.textContent = expanded ? '拉长输入框' : '半屏输入';
           toggleLabel.textContent = expanded ? '大面积编辑' : '适合较长内容';
-          status.textContent = q ? `引用：${(q.text || '').slice(0, 24)}` : (expanded ? '点击收起可返回半屏' : '继续输入');
+          status.textContent = q ? `引用：${(q.text || '').slice(0, 24)}` : (expanded ? '下滑可还原半屏' : '上滑可拉长');
+        };
+        const setExpanded = value => {
+          api.el.classList.toggle('expanded', !!value);
+          syncTitle();
         };
         ta.addEventListener('input', () => {
           input.value = ta.value;
@@ -358,9 +360,42 @@ export default function Home(root) {
           setCount();
         });
         toggle.onclick = () => {
-          api.el.classList.toggle('expanded');
-          syncTitle();
+          setExpanded(!api.el.classList.contains('expanded'));
         };
+
+        // 顶部拖动条和标题区都支持上滑拉长、下滑还原
+        const grab = api.el.querySelector('#bigGrab');
+        const head = api.el.querySelector('.sheet-head');
+        let drag = null;
+        const dragStart = e => {
+          if (e.target.closest('button, a, input, textarea, select')) return;
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          drag = { id: e.pointerId, y: e.clientY };
+          try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+        };
+        const dragMove = e => {
+          if (!drag || e.pointerId !== drag.id) return;
+          const dy = e.clientY - drag.y;
+          if (dy < -36 && !api.el.classList.contains('expanded')) {
+            setExpanded(true);
+            drag.y = e.clientY;
+          } else if (dy > 36 && api.el.classList.contains('expanded')) {
+            setExpanded(false);
+            drag.y = e.clientY;
+          }
+        };
+        const dragEnd = e => {
+          if (!drag || e.pointerId !== drag.id) return;
+          drag = null;
+          try { e.currentTarget.releasePointerCapture(e.pointerId); } catch {}
+        };
+        for (const el of [grab, head]) {
+          if (!el) continue;
+          el.addEventListener('pointerdown', dragStart);
+          el.addEventListener('pointermove', dragMove);
+          el.addEventListener('pointerup', dragEnd);
+          el.addEventListener('pointercancel', dragEnd);
+        }
         ta.addEventListener('keydown', e => {
           if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send.click(); }
         });
@@ -491,7 +526,7 @@ export default function Home(root) {
           const c = list.find(x => x.id === selected);
           if (!c) return;
           sendMessage({
-            roleId: role.id, kind: 'favorite', text: c.text || c.title || '',
+            roleId: role.id, kind: 'text', text: c.text || c.title || '',
             meta: { collection: { id: c.id, type: c.type, title: c.title, author: c.author, text: c.text } },
           });
           a.close(() => { scrollBottom(true); });
@@ -682,7 +717,7 @@ export function SendCollectionView(root) {
     const c = list.find(x => x.id === selected);
     if (!c) return;
     sendMessage({
-      roleId: role.id, kind: 'favorite', text: c.text || c.title || '',
+      roleId: role.id, kind: 'text', text: c.text || c.title || '',
       meta: { collection: { id: c.id, type: c.type, title: c.title, author: c.author, text: c.text } },
     });
     back('/home');

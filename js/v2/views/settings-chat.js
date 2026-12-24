@@ -1,5 +1,6 @@
 import { db, save } from '../store.js';
-import { onSettingsChanged, refreshBoardPlanJobs, refreshLetterProactiveJobs } from '../engine.js';
+import { onSettingsChanged, refreshBoardPlanJobs, refreshLetterProactiveJobs, chatConfigReady } from '../engine.js';
+import { refreshCallScheduler } from '../call-session.js';
 import { go, back } from '../../router.js';
 import { toast, openSheet, confirmDialog } from '../../ui.js';
 import { icon } from '../../icons.js';
@@ -58,13 +59,14 @@ export default function ChatSettings(root, ctx) {
 
   function drawMsg() {
     const st = db.data.settings.chat;
-    const aiOn = !!db.data.ai.chat.enabled;
+    const aiOn = !!db.data.ai.chat.enabled && chatConfigReady().ok;
     body.innerHTML = `<div class="v2-set-card">
         ${toggleRow('引用回复', '', st.quote, 'quote')}
         ${toggleRow('已读回执', '', st.readReceipt, 'readReceipt')}
         <div class="v2-sub-choice"><span>回执样式</span><div class="v2-seg"><button data-style="text" class="${st.receiptStyle === 'text' ? 'on' : ''}">文字</button><button data-style="icon" class="${st.receiptStyle === 'icon' ? 'on' : ''}">图形</button></div></div>
         ${toggleRow('已读不回', '', st.readNoReply, 'readNoReply')}
         ${toggleRow('正在输入', '', st.typing, 'typing')}
+        ${toggleRow('随机来电', '每隔一段时间有概率主动来电', st.callIncoming !== false, 'callIncoming')}
       </div>
       <div class="v2-section-label">回复节奏 <span>针对每次触发</span></div>
       <div class="v2-set-card">
@@ -82,6 +84,7 @@ export default function ChatSettings(root, ctx) {
       if (!(k in st)) return;
       st[k] = !st[k]; save(); b.classList.toggle('on', st[k]);
       if (k === 'quote' || k === 'readReceipt' || k === 'readNoReply' || k === 'typing') { onSettingsChanged(); }
+      if (k === 'callIncoming') refreshCallScheduler();
     });
     body.querySelectorAll('[data-style]').forEach(b => b.onclick = () => {
       st.receiptStyle = b.dataset.style; save();

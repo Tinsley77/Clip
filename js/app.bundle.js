@@ -9,7 +9,7 @@
     }
   };
 
-  // clip-pwa-2.1/js/util.js
+  // clip-pwa-2.2/js/util.js
   function esc(s = "") {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
@@ -110,7 +110,7 @@
   }
   var clamp, rand, randInt, pad, ymd, hm;
   var init_util = __esm({
-    "clip-pwa-2.1/js/util.js"() {
+    "clip-pwa-2.2/js/util.js"() {
       clamp = (n, a, b) => Math.min(b, Math.max(a, n));
       rand = (a, b) => a + Math.random() * (b - a);
       randInt = (a, b) => Math.floor(rand(a, b + 1));
@@ -120,14 +120,14 @@
     }
   });
 
-  // clip-pwa-2.1/js/icons.js
+  // clip-pwa-2.2/js/icons.js
   function icon(name, cls = "") {
     const p = P[name] || P.info;
     return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
   }
   var P, ICON_NAMES;
   var init_icons = __esm({
-    "clip-pwa-2.1/js/icons.js"() {
+    "clip-pwa-2.2/js/icons.js"() {
       P = {
         more: '<circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/>',
         back: '<path d="m15 20-8-8 8-8"/>',
@@ -226,7 +226,7 @@
     }
   });
 
-  // clip-pwa-2.1/js/ui.js
+  // clip-pwa-2.2/js/ui.js
   function pushLayer(close) {
     const layer = { close };
     layers.push(layer);
@@ -463,7 +463,7 @@
   }
   var overlayRoot, toastRoot, layers, layerSeq, toastTimer;
   var init_ui = __esm({
-    "clip-pwa-2.1/js/ui.js"() {
+    "clip-pwa-2.2/js/ui.js"() {
       init_icons();
       init_util();
       overlayRoot = () => document.getElementById("overlayRoot");
@@ -485,7 +485,7 @@
     }
   });
 
-  // clip-pwa-2.1/js/v2/store.js
+  // clip-pwa-2.2/js/v2/store.js
   init_util();
   var KEY = "clip.v20";
   var META_KEY = "clip.v20.meta";
@@ -986,6 +986,7 @@
           receiptStyle: "text",
           readNoReply: true,
           typing: true,
+          callIncoming: true,
           replyCount: "random",
           cardMin: 1,
           cardMax: 2,
@@ -1131,6 +1132,7 @@
         receiptStyle: oldChat.receiptStyle === "icon" ? "icon" : "text",
         readNoReply: oldChat.readNoReply !== false,
         typing: oldChat.typing !== false,
+        callIncoming: oldChat.callIncoming !== false,
         replyCount: ["1", "2", "3", "random"].includes(String(oldChat.replyCount)) ? String(oldChat.replyCount) : "random",
         cardMin: clamp(Number(oldChat.cardMin) || 1, 1, 6),
         cardMax: clamp(Number(oldChat.cardMax) || 2, 1, 6),
@@ -1235,7 +1237,7 @@
     d.settings = d.settings || {};
     const legacyChat = d.settings.chat && typeof d.settings.chat === "object" ? d.settings.chat : {};
     const needWaitScale = legacyChat.waitUnit !== "s";
-    d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: "text", readNoReply: true, typing: true, replyCount: "random", cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: "s" }, ...legacyChat };
+    d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: "text", readNoReply: true, typing: true, callIncoming: true, replyCount: "random", cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: "s" }, ...legacyChat };
     if (needWaitScale) {
       const lo = Number(legacyChat.waitMin);
       const hi = Number(legacyChat.waitMax);
@@ -1825,7 +1827,7 @@
     return measureSize(db.data);
   }
 
-  // clip-pwa-2.1/js/router.js
+  // clip-pwa-2.2/js/router.js
   var routes = [];
   var current = null;
   var cleanup = null;
@@ -1974,7 +1976,7 @@
     persistStack();
   }
 
-  // clip-pwa-2.1/js/bus.js
+  // clip-pwa-2.2/js/bus.js
   var target = new EventTarget();
   var bus = {
     on(name, fn) {
@@ -1990,10 +1992,10 @@
     }
   };
 
-  // clip-pwa-2.1/js/v2/main.js
+  // clip-pwa-2.2/js/v2/main.js
   init_ui();
 
-  // clip-pwa-2.1/js/v2/ai-client.js
+  // clip-pwa-2.2/js/v2/ai-client.js
   var AiError = class extends Error {
     constructor(message, { status = 0, detail = "", code = "" } = {}) {
       super(message);
@@ -2103,7 +2105,8 @@
     throw new AiError("\u6A21\u578B\u8FD4\u56DE\u5185\u5BB9\u65E0\u6CD5\u89E3\u6790\u4E3A JSON", { detail: cleaned.slice(0, 300), code: "PARSE" });
   }
 
-  // clip-pwa-2.1/js/v2/engine.js
+  // clip-pwa-2.2/js/v2/engine.js
+  init_ui();
   init_util();
   var typingState = {};
   var processingRoles = /* @__PURE__ */ new Set();
@@ -2213,6 +2216,51 @@ ${close}`;
     }
     return { ok: true, model, baseUrl: c.baseUrl, apiKey: key };
   }
+  var AI_CONFIG_REMINDER_MS = 10 * 60 * 1e3;
+  var AI_CONFIG_REMINDER_TEXT = "\u5F53\u524D\u672A\u914D\u7F6E\u804A\u5929\u6A21\u578B\uFF0C\u5982\u4E0D\u4F7F\u7528\u5173\u95ED\u5C06\u4E0D\u4F1A\u89E6\u53D1\u63D0\u9192";
+  var aiConfigReminderTimer = null;
+  var aiConfigReminderAt = 0;
+  function aiConfigReminderNeeded() {
+    if (!db.data.ai?.chat?.enabled) return false;
+    return !chatConfigReady().ok;
+  }
+  function showAiConfigReminder() {
+    if (!aiConfigReminderNeeded()) return;
+    aiConfigReminderAt = Date.now();
+    toast(AI_CONFIG_REMINDER_TEXT, { ic: "alertCircle", ms: 5200 });
+  }
+  function armAiConfigReminder() {
+    clearTimeout(aiConfigReminderTimer);
+    aiConfigReminderTimer = null;
+    if (!aiConfigReminderNeeded()) {
+      aiConfigReminderAt = 0;
+      return;
+    }
+    const wait = aiConfigReminderAt ? Math.max(1e3, AI_CONFIG_REMINDER_MS - (Date.now() - aiConfigReminderAt)) : 1e3;
+    aiConfigReminderTimer = setTimeout(() => {
+      aiConfigReminderTimer = null;
+      if (!aiConfigReminderNeeded()) {
+        aiConfigReminderAt = 0;
+        return;
+      }
+      if (!aiConfigReminderAt || Date.now() - aiConfigReminderAt >= AI_CONFIG_REMINDER_MS) {
+        showAiConfigReminder();
+      }
+      armAiConfigReminder();
+    }, wait);
+  }
+  function refreshAiConfigReminder(showNow = false) {
+    if (!aiConfigReminderNeeded()) {
+      clearTimeout(aiConfigReminderTimer);
+      aiConfigReminderTimer = null;
+      aiConfigReminderAt = 0;
+      return;
+    }
+    if (showNow || !aiConfigReminderAt || Date.now() - aiConfigReminderAt >= AI_CONFIG_REMINDER_MS) {
+      showAiConfigReminder();
+    }
+    armAiConfigReminder();
+  }
   function resolveReplyCount(v) {
     if (v === "random" || !v) return randInt(1, 3);
     return clamp(Number(v) || 1, 1, 3);
@@ -2222,18 +2270,17 @@ ${close}`;
     const roleId = msg.roleId;
     const st = db.data.settings.chat;
     const aiMode = !!db.data.ai.chat.enabled;
-    if (!aiMode && !mainCards().length) {
+    let useAi = false;
+    if (aiMode) {
+      const ready = chatConfigReady();
+      if (ready.ok) useAi = true;
+      else refreshAiConfigReminder();
+    }
+    if (!useAi && !mainCards().length) {
       const ev = addSystemEvent(roleId, "no_cards", { reason: "\u65E0\u5B57\u5361 \xB7 \u4E3B\u5B57\u5361\u4E3A\u7A7A\u6216\u5168\u90E8\u4E0D\u53EF\u7528" });
       emitMsg(ev);
       save();
       return;
-    }
-    if (aiMode) {
-      const ready = chatConfigReady();
-      if (!ready.ok) {
-        createChatFailure(roleId, msg, ready.reason, "", ready.model || "", { mode: "ai", replyCount: resolveReplyCount(st.replyCount), quoteId: msg.quoteId || null });
-        return;
-      }
     }
     if (st.readNoReply && msg.kind !== "action" && Math.random() < 0.2) return;
     const replyCount = resolveReplyCount(st.replyCount);
@@ -2247,7 +2294,7 @@ ${close}`;
       createdAt: now(),
       payload: {
         messageId: msg.id,
-        mode: aiMode ? "ai" : "cards",
+        mode: useAi ? "ai" : "cards",
         replyCount,
         cardMin: clamp(Number(st.cardMin) || 1, 1, 6),
         cardMax: clamp(Number(st.cardMax) || 2, 1, 6),
@@ -2399,7 +2446,17 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           return;
         }
       }
-      if (job.payload.mode === "cards") {
+      let mode = job.payload.mode === "cards" ? "cards" : "ai";
+      let ready = null;
+      if (mode === "ai") {
+        ready = chatConfigReady();
+        if (!ready.ok) {
+          refreshAiConfigReminder();
+          mode = "cards";
+          job.payload.mode = "cards";
+        }
+      }
+      if (mode === "cards") {
         if (!mainCards().length) {
           const ev = addSystemEvent(roleId, "no_cards", { reason: "\u65E0\u5B57\u5361 \xB7 \u4E3B\u5B57\u5361\u4E3A\u7A7A\u6216\u5168\u90E8\u4E0D\u53EF\u7528" });
           emitMsg(ev);
@@ -2416,15 +2473,9 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           emitMsg(ta);
           addWordBank(roleId, text);
         }
+        if (job.payload.retryOf) updateFailure(job.payload.retryOf, { status: "resolved", resolvedAt: now() });
         job.status = "done";
         job.doneAt = now();
-        save();
-        return;
-      }
-      const ready = chatConfigReady();
-      if (!ready.ok) {
-        createChatFailure(roleId, msg, ready.reason, "", ready.model || "", job.payload);
-        job.status = "failed";
         save();
         return;
       }
@@ -2844,12 +2895,12 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     return !!typingState[roleId];
   }
 
-  // clip-pwa-2.1/js/v2/shell.js
+  // clip-pwa-2.2/js/v2/shell.js
   init_ui();
   init_icons();
   init_util();
 
-  // clip-pwa-2.1/js/v2/data.js
+  // clip-pwa-2.2/js/v2/data.js
   init_util();
   init_ui();
   function filename(prefix = "\u5939\u5B50\u5907\u4EFD") {
@@ -3381,12 +3432,14 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     }
   }
 
-  // clip-pwa-2.1/js/v2/call-session.js
+  // clip-pwa-2.2/js/v2/call-session.js
   init_util();
   var session = null;
   var answerTimer = null;
+  var incomingTimer = null;
   var tick2 = null;
   var closeTimer = null;
+  var randomCallTimer = null;
   function snapshot() {
     if (!session) return null;
     return {
@@ -3394,7 +3447,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       roleId: session.roleId,
       state: session.state,
       seconds: session.startedAt ? Math.max(0, Math.floor((Date.now() - session.startedAt) / 1e3)) : 0,
-      startedAt: session.startedAt || 0
+      startedAt: session.startedAt || 0,
+      minimized: !!session.minimized
     };
   }
   function emit() {
@@ -3403,10 +3457,18 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
   function clearTimers() {
     clearTimeout(answerTimer);
     answerTimer = null;
+    clearTimeout(incomingTimer);
+    incomingTimer = null;
     clearInterval(tick2);
     tick2 = null;
     clearTimeout(closeTimer);
     closeTimer = null;
+  }
+  function startTick(roleId) {
+    clearInterval(tick2);
+    tick2 = setInterval(() => {
+      if (session && session.roleId === roleId) emit();
+    }, 1e3);
   }
   function finishClose(delay = 1400) {
     clearTimeout(closeTimer);
@@ -3416,6 +3478,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       clearTimers();
       session = null;
       bus.emit("call:state", null);
+      refreshCallScheduler();
     }, delay);
   }
   function mmss(sec) {
@@ -3429,7 +3492,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     if (session) return snapshot();
     if (!roleById(roleId)) return null;
     const id = uid("call");
-    session = { id, roleId, state: "calling", startedAt: 0, createdAt: Date.now() };
+    session = { id, roleId, state: "calling", startedAt: 0, createdAt: Date.now(), minimized: false };
     emit();
     answerTimer = setTimeout(() => {
       if (!session || session.id !== id || session.state !== "calling") return;
@@ -3451,15 +3514,64 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       session.state = "connected";
       session.startedAt = Date.now();
       emit();
-      tick2 = setInterval(() => {
-        if (session && session.roleId === roleId) emit();
-      }, 1e3);
+      startTick(roleId);
     }, rand(5e3, 8e3));
     return snapshot();
+  }
+  function startIncomingCall(roleId = activeRole()?.id) {
+    if (session) return snapshot();
+    if (!roleId || !roleById(roleId)) return null;
+    const id = uid("call");
+    session = { id, roleId, state: "incoming", startedAt: 0, createdAt: Date.now(), minimized: false };
+    emit();
+    const autoMiss = Math.random() < 0.3;
+    const delay = autoMiss ? rand(4e3, 1e4) : 22e3;
+    incomingTimer = setTimeout(() => {
+      if (!session || session.id !== id || session.state !== "incoming") return;
+      incomingTimer = null;
+      session.state = "missed";
+      addCallEvent(roleId, "call_missed", "\u8BED\u97F3\u901A\u8BDD \xB7 \u672A\u63A5\u542C", { callId: id });
+      emit();
+      finishClose(1400);
+    }, delay);
+    return snapshot();
+  }
+  function acceptIncomingCall() {
+    if (!session || session.state !== "incoming") return snapshot();
+    clearTimeout(incomingTimer);
+    incomingTimer = null;
+    session.state = "connected";
+    session.startedAt = Date.now();
+    emit();
+    startTick(session.roleId);
+    return snapshot();
+  }
+  function rejectIncomingCall() {
+    if (!session || session.state !== "incoming") return snapshot();
+    clearTimeout(incomingTimer);
+    incomingTimer = null;
+    session.state = "rejected";
+    addCallEvent(session.roleId, "call_rejected", "\u8BED\u97F3\u901A\u8BDD \xB7 \u5DF2\u62D2\u63A5", { callId: session.id });
+    emit();
+    finishClose(1400);
+    return snapshot();
+  }
+  function triggerIncomingCall(roleId = activeRole()?.id) {
+    if (session) return null;
+    return startIncomingCall(roleId);
   }
   function hangupCall() {
     if (!session) return null;
     const s = session;
+    if (s.state === "incoming") {
+      clearTimeout(incomingTimer);
+      incomingTimer = null;
+      s.state = "missed";
+      addCallEvent(s.roleId, "call_missed", "\u8BED\u97F3\u901A\u8BDD \xB7 \u672A\u63A5\u542C", { callId: s.id });
+      emit();
+      finishClose(1200);
+      return snapshot();
+    }
     if (s.state === "calling") {
       s.state = "cancelled";
       addCallEvent(s.roleId, "call_cancelled", "\u8BED\u97F3\u901A\u8BDD \xB7 \u5DF2\u53D6\u6D88", { callId: s.id });
@@ -3478,11 +3590,35 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     }
     return snapshot();
   }
+  function setCallMinimized(minimized) {
+    if (!session || !["calling", "connected"].includes(session.state)) return;
+    if (!!session.minimized === !!minimized) return;
+    session.minimized = !!minimized;
+    emit();
+  }
+  function scheduleRandomCall() {
+    clearTimeout(randomCallTimer);
+    randomCallTimer = null;
+    if (!db.data || db.data.settings?.chat?.callIncoming === false) return;
+    const ms = (15 + Math.random() * 45) * 60 * 1e3;
+    randomCallTimer = setTimeout(() => {
+      if (db.data?.settings?.chat?.callIncoming !== false && !session && Math.random() < 0.25) {
+        triggerIncomingCall();
+      }
+      scheduleRandomCall();
+    }, ms);
+  }
+  function refreshCallScheduler() {
+    clearTimeout(randomCallTimer);
+    randomCallTimer = null;
+    if (!db.data || db.data.settings?.chat?.callIncoming === false) return;
+    if (!session) scheduleRandomCall();
+  }
   function getCall() {
     return snapshot();
   }
 
-  // clip-pwa-2.1/js/v2/shell.js
+  // clip-pwa-2.2/js/v2/shell.js
   function modelName() {
     const c = db.data.ai.chat || {};
     return c.customModelId || c.model || "\u672A\u8BBE\u7F6E";
@@ -3698,10 +3834,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       drawer.querySelector("#drawerAiToggle").classList.toggle("on", on);
       bus.emit("ai:toggle", on);
       toast(on ? "AI \u667A\u80FD\u4F53\u5DF2\u5F00\u542F" : "AI \u667A\u80FD\u4F53\u5DF2\u5173\u95ED\uFF0C\u6D88\u606F\u56DE\u5230\u4E3B\u5B57\u5361", { ic: "sparkles" });
-      if (on) {
-        const info = keyInfo("chat");
-        if (!info.configured) toast("\u8FD8\u6CA1\u6709\u914D\u7F6E\u804A\u5929 API \u5BC6\u94A5\uFF0CAI \u56DE\u590D\u4F1A\u5931\u8D25", { ic: "info", ms: 3200 });
-      }
+      refreshAiConfigReminder(on);
     };
     drawer.querySelector("#drawerImport").onclick = () => {
       close();
@@ -3770,46 +3903,321 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       host.className = "call-overlay-root";
       app.appendChild(host);
     }
-    const render2 = (state) => {
-      const route2 = parseHash().path;
-      if (!state || !["calling", "connected"].includes(state.state) || route2 === "/call") {
-        host.innerHTML = "";
-        host.hidden = true;
-        return;
-      }
-      host.hidden = false;
-      const role = roleById(state.roleId) || { name: "TA", emoji: "\xB7", color: "#8a94a6" };
-      const sec = state.seconds || 0;
-      const mm = String(Math.floor(sec / 60)).padStart(2, "0");
-      const ss = String(sec % 60).padStart(2, "0");
-      host.innerHTML = `<div class="v2-call-overlay" data-call-open>
-      <div class="v2-call-overlay-top"><span></span></div>
-      ${avatarHtml(role, "v2-call-overlay-avatar")}
-      <div class="v2-call-overlay-name">${esc(role.name)}</div>
-      <div class="v2-call-overlay-time ${state.state === "calling" ? "calling" : ""}">${state.state === "calling" ? "\u6B63\u5728\u547C\u53EB\u2026" : `${mm}:${ss}`}</div>
-      <div class="v2-call-overlay-status">${state.state === "calling" ? "\u7B49\u5F85\u5BF9\u65B9\u63A5\u542C" : "\u6B63\u5728\u901A\u8BDD"}</div>
-      <button class="v2-call-end" data-call-end aria-label="\u7ED3\u675F\u901A\u8BDD">${icon("phone")}</button>
+    host.hidden = false;
+    host.innerHTML = `
+    <div class="v2-call-float" id="callFloat" hidden>
+      <div class="v2-call-float-head" id="callFloatHead">
+        <span class="v2-call-float-badge"><i></i><span id="callFloatTimer">\u547C\u53EB\u4E2D</span></span>
+        <div class="v2-call-float-tools">
+          <button class="v2-call-float-tool" id="callFloatMin" aria-label="\u6700\u5C0F\u5316">${icon("minus")}</button>
+          <button class="v2-call-float-tool" id="callFloatFull" aria-label="\u5168\u5C4F\u901A\u8BDD">${icon("scan")}</button>
+        </div>
+      </div>
+      <div class="v2-call-float-body" id="callFloatBody">
+        <div class="v2-call-float-ava" id="callFloatAva"></div>
+        <div class="v2-call-float-name" id="callFloatName"></div>
+        <div class="v2-call-float-status" id="callFloatStatus"></div>
+      </div>
+      <button class="v2-call-float-end" id="callFloatEnd" aria-label="\u7ED3\u675F\u901A\u8BDD">${icon("phone")}</button>
+      <div class="v2-call-float-resize" id="callFloatResize" aria-label="\u62D6\u52A8\u8C03\u6574\u7A97\u53E3\u5927\u5C0F" role="presentation"></div>
+    </div>
+    <div class="v2-call-pill" id="callPill" hidden>
+      <div class="v2-call-pill-main" id="callPillMain" role="button" tabindex="0">
+        <span class="v2-call-pill-ava" id="callPillAva"></span>
+        <span class="v2-call-pill-info"><b id="callPillName"></b><small id="callPillTimer"></small></span>
+      </div>
+      <span class="v2-call-pill-dot"></span>
+      <button class="v2-call-pill-end" id="callPillEnd" aria-label="\u7ED3\u675F\u901A\u8BDD">${icon("phoneOff")}</button>
+    </div>
+    <div class="v2-call-incoming" id="callIncoming" hidden>
+      <div class="v2-call-incoming-card">
+        <div class="v2-call-incoming-ring"><div class="v2-call-incoming-ava" id="callIncomingAva"></div></div>
+        <div class="v2-call-incoming-title">\u8BED\u97F3\u6765\u7535</div>
+        <div class="v2-call-incoming-name" id="callIncomingName"></div>
+        <div class="v2-call-incoming-sub">\u6B63\u5728\u547C\u53EB\u4F60</div>
+        <div class="v2-call-incoming-actions">
+          <button class="v2-call-incoming-btn decline" id="callDecline" aria-label="\u62D2\u63A5"><span class="v2-call-incoming-circle">${icon("phoneOff")}</span><span>\u62D2\u63A5</span></button>
+          <button class="v2-call-incoming-btn accept" id="callAccept" aria-label="\u63A5\u542C"><span class="v2-call-incoming-circle">${icon("phone")}</span><span>\u63A5\u542C</span></button>
+        </div>
+      </div>
     </div>`;
-      host.querySelector("[data-call-open]").onclick = (e) => {
-        if (e.target.closest("[data-call-end]")) return;
-        go("/call");
-      };
-      host.querySelector("[data-call-end]").onclick = (e) => {
-        e.stopPropagation();
-        hangupCall();
+    const floatEl = host.querySelector("#callFloat");
+    const pillEl = host.querySelector("#callPill");
+    const incomingEl = host.querySelector("#callIncoming");
+    const floatTimer = host.querySelector("#callFloatTimer");
+    const floatAva = host.querySelector("#callFloatAva");
+    const floatName = host.querySelector("#callFloatName");
+    const floatStatus = host.querySelector("#callFloatStatus");
+    const pillAva = host.querySelector("#callPillAva");
+    const pillName = host.querySelector("#callPillName");
+    const pillTimer = host.querySelector("#callPillTimer");
+    const incomingAva = host.querySelector("#callIncomingAva");
+    const incomingName = host.querySelector("#callIncomingName");
+    const clamp2 = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const hostW = () => host.clientWidth || app.clientWidth || 390;
+    const hostH = () => host.clientHeight || app.clientHeight || 844;
+    const WIN_KEY = "clip.call.float.v1";
+    const PILL_KEY = "clip.call.pill.v1";
+    const readGeom = (key, fallback) => {
+      try {
+        const v = JSON.parse(localStorage.getItem(key) || "null");
+        if (v && typeof v === "object") return { ...fallback, ...v };
+      } catch {
+      }
+      return { ...fallback };
+    };
+    const writeGeom = (key, geom) => {
+      try {
+        localStorage.setItem(key, JSON.stringify(geom));
+      } catch {
+      }
+    };
+    const winGeom = readGeom(WIN_KEY, { x: null, y: null, w: 280, h: 440 });
+    const pillGeom = readGeom(PILL_KEY, { x: null, y: null });
+    const winLimit = () => {
+      const W = hostW(), H = hostH();
+      return {
+        minW: Math.min(160, W - 16),
+        maxW: Math.max(160, Math.min(600, W - 16)),
+        minH: Math.min(240, H - 16),
+        maxH: Math.max(240, Math.min(800, H - 16))
       };
     };
+    const applyWin = () => {
+      const W = hostW(), H = hostH();
+      const { minW, maxW, minH, maxH } = winLimit();
+      winGeom.w = clamp2(Number(winGeom.w) || 280, minW, maxW);
+      winGeom.h = clamp2(Number(winGeom.h) || 440, minH, maxH);
+      if (winGeom.x === null || winGeom.x === void 0 || winGeom.x === "" || !Number.isFinite(Number(winGeom.x))) winGeom.x = W - winGeom.w - 12;
+      if (winGeom.y === null || winGeom.y === void 0 || winGeom.y === "" || !Number.isFinite(Number(winGeom.y))) winGeom.y = 74;
+      winGeom.x = clamp2(Number(winGeom.x), 8, Math.max(8, W - winGeom.w - 8));
+      winGeom.y = clamp2(Number(winGeom.y), 8, Math.max(8, H - winGeom.h - 8));
+      floatEl.style.width = `${winGeom.w}px`;
+      floatEl.style.height = `${winGeom.h}px`;
+      floatEl.style.left = `${winGeom.x}px`;
+      floatEl.style.top = `${winGeom.y}px`;
+    };
+    const applyPill = () => {
+      const W = hostW(), H = hostH();
+      const pw = pillEl.offsetWidth || 198;
+      const ph = pillEl.offsetHeight || 54;
+      if (pillGeom.x === null || pillGeom.x === void 0 || pillGeom.x === "" || !Number.isFinite(Number(pillGeom.x))) pillGeom.x = W - pw - 14;
+      if (pillGeom.y === null || pillGeom.y === void 0 || pillGeom.y === "" || !Number.isFinite(Number(pillGeom.y))) pillGeom.y = H - ph - 92;
+      pillGeom.x = clamp2(Number(pillGeom.x), 8, Math.max(8, W - pw - 8));
+      pillGeom.y = clamp2(Number(pillGeom.y), 8, Math.max(8, H - ph - 8));
+      pillEl.style.left = `${pillGeom.x}px`;
+      pillEl.style.top = `${pillGeom.y}px`;
+    };
+    const callRole = (state) => roleById(state.roleId) || activeRole() || { name: "TA", emoji: "\xB7", color: "#8a94a6" };
+    const callClock = (state) => {
+      const sec = state.seconds || 0;
+      return `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+    };
+    const pointers = /* @__PURE__ */ new Map();
+    let gesture = null;
+    let suppressClickUntil = 0;
+    const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const capture = (id) => {
+      try {
+        floatEl.setPointerCapture(id);
+      } catch {
+      }
+    };
+    const onDown = (e) => {
+      if (e.target.closest("button")) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        const arr = [...pointers.values()];
+        gesture = { type: "pinch", startDist: distance(arr[0], arr[1]), w: winGeom.w, h: winGeom.h };
+        suppressClickUntil = Date.now() + 300;
+        for (const id of pointers.keys()) capture(id);
+        e.preventDefault();
+        return;
+      }
+      if (pointers.size !== 1) return;
+      if (e.target.closest("#callFloatHead")) {
+        gesture = { type: "drag", id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: winGeom.x, oy: winGeom.y, moved: false };
+        capture(e.pointerId);
+      } else if (e.target.closest("#callFloatResize")) {
+        gesture = { type: "resize", id: e.pointerId, sx: e.clientX, sy: e.clientY, w: winGeom.w, h: winGeom.h, moved: false };
+        capture(e.pointerId);
+      }
+    };
+    const onMove = (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (gesture && gesture.type === "pinch") {
+        if (pointers.size < 2) return;
+        const arr = [...pointers.values()];
+        const scale = distance(arr[0], arr[1]) / (gesture.startDist || 1);
+        const { minW, maxW, minH, maxH } = winLimit();
+        winGeom.w = clamp2(gesture.w * scale, minW, maxW);
+        winGeom.h = clamp2(gesture.h * scale, minH, maxH);
+        suppressClickUntil = Date.now() + 260;
+        applyWin();
+        e.preventDefault();
+        return;
+      }
+      if (!gesture || gesture.id !== e.pointerId) return;
+      const dx = e.clientX - gesture.sx;
+      const dy = e.clientY - gesture.sy;
+      if (Math.abs(dx) + Math.abs(dy) > 4) {
+        gesture.moved = true;
+        suppressClickUntil = Date.now() + 240;
+      }
+      if (gesture.type === "drag") {
+        winGeom.x = gesture.ox + dx;
+        winGeom.y = gesture.oy + dy;
+        applyWin();
+      } else if (gesture.type === "resize") {
+        winGeom.w = gesture.w + dx;
+        winGeom.h = gesture.h + dy;
+        applyWin();
+      }
+    };
+    const onUp = (e) => {
+      pointers.delete(e.pointerId);
+      if (gesture && gesture.type === "pinch") {
+        if (pointers.size < 2) {
+          writeGeom(WIN_KEY, winGeom);
+          gesture = null;
+        }
+        return;
+      }
+      if (gesture && gesture.id === e.pointerId) {
+        if (gesture.moved) writeGeom(WIN_KEY, winGeom);
+        suppressClickUntil = Date.now() + 180;
+        gesture = null;
+      }
+    };
+    floatEl.addEventListener("pointerdown", onDown);
+    floatEl.addEventListener("pointermove", onMove);
+    floatEl.addEventListener("pointerup", onUp);
+    floatEl.addEventListener("pointercancel", onUp);
+    let pillDrag = null;
+    let pillMoved = false;
+    const applyPillNow = () => {
+      applyPill();
+      writeGeom(PILL_KEY, pillGeom);
+    };
+    pillEl.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button")) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      pillDrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: pillGeom.x, oy: pillGeom.y };
+      pillMoved = false;
+      try {
+        pillEl.setPointerCapture(e.pointerId);
+      } catch {
+      }
+    });
+    pillEl.addEventListener("pointermove", (e) => {
+      if (!pillDrag || pillDrag.id !== e.pointerId) return;
+      const dx = e.clientX - pillDrag.sx;
+      const dy = e.clientY - pillDrag.sy;
+      if (Math.abs(dx) + Math.abs(dy) > 3) {
+        pillMoved = true;
+        suppressClickUntil = Date.now() + 240;
+      }
+      if (pillMoved) {
+        pillGeom.x = pillDrag.ox + dx;
+        pillGeom.y = pillDrag.oy + dy;
+        applyPill();
+      }
+    });
+    const pillUp = (e) => {
+      if (!pillDrag || pillDrag.id !== e.pointerId) return;
+      if (pillMoved) applyPillNow();
+      pillDrag = null;
+    };
+    pillEl.addEventListener("pointerup", pillUp);
+    pillEl.addEventListener("pointercancel", pillUp);
+    host.querySelector("#callFloatMin").onclick = (e) => {
+      e.stopPropagation();
+      setCallMinimized(true);
+    };
+    host.querySelector("#callFloatEnd").onclick = (e) => {
+      e.stopPropagation();
+      hangupCall();
+    };
+    host.querySelector("#callFloatFull").onclick = (e) => {
+      e.stopPropagation();
+      go("/call");
+    };
+    floatEl.addEventListener("click", (e) => {
+      if (e.target.closest("button") || e.target.closest("#callFloatResize") || e.target.closest("#callFloatHead")) return;
+      if (Date.now() < suppressClickUntil) return;
+      go("/call");
+    });
+    pillEl.addEventListener("click", (e) => {
+      if (e.target.closest("#callPillEnd")) return;
+      if (Date.now() < suppressClickUntil) return;
+      setCallMinimized(false);
+    });
+    host.querySelector("#callPillEnd").onclick = (e) => {
+      e.stopPropagation();
+      hangupCall();
+    };
+    host.querySelector("#callAccept").onclick = (e) => {
+      e.stopPropagation();
+      acceptIncomingCall();
+    };
+    host.querySelector("#callDecline").onclick = (e) => {
+      e.stopPropagation();
+      rejectIncomingCall();
+    };
+    const render2 = (state) => {
+      const s = state || getCall();
+      const route2 = parseHash().path;
+      const incoming = !!s && s.state === "incoming";
+      incomingEl.hidden = !incoming;
+      if (incoming) {
+        floatEl.hidden = true;
+        pillEl.hidden = true;
+        const role2 = callRole(s);
+        incomingName.textContent = role2.name;
+        incomingAva.innerHTML = avatarHtml(role2, "");
+        return;
+      }
+      const active = !!s && ["calling", "connected"].includes(s.state);
+      if (!active || route2 === "/call") {
+        floatEl.hidden = true;
+        pillEl.hidden = true;
+        return;
+      }
+      const role = callRole(s);
+      const calling = s.state === "calling";
+      const clock = calling ? "\u547C\u53EB\u4E2D" : callClock(s);
+      floatEl.hidden = !!s.minimized;
+      pillEl.hidden = !s.minimized;
+      if (s.minimized) {
+        pillName.textContent = role.name;
+        pillTimer.textContent = clock;
+        pillAva.innerHTML = avatarHtml(role, "");
+        applyPill();
+      } else {
+        floatName.textContent = role.name;
+        floatTimer.textContent = clock;
+        floatStatus.textContent = calling ? "\u7B49\u5F85\u5BF9\u65B9\u63A5\u542C" : "\u6B63\u5728\u901A\u8BDD";
+        floatAva.innerHTML = avatarHtml(role, "");
+        applyWin();
+      }
+    };
+    window.addEventListener("resize", () => {
+      if (!floatEl.hidden) applyWin();
+      if (!pillEl.hidden) applyPill();
+    });
     bus.on("call:state", render2);
     window.addEventListener("clip:route", () => render2(getCall()));
     render2(getCall());
   }
 
-  // clip-pwa-2.1/js/v2/views/home.js
+  // clip-pwa-2.2/js/v2/views/home.js
   init_ui();
   init_icons();
   init_util();
 
-  // clip-pwa-2.1/js/v2/views/shared.js
+  // clip-pwa-2.2/js/v2/views/shared.js
   init_ui();
   init_util();
   function actionText(text, roleObj, from = "ta") {
@@ -3892,7 +4300,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     else toast(`\u5DF2\u6536\u85CF\u5230\u300C${collectionTypeText(type)}\u300D \xB7 \u53EF\u5728\u4E2A\u4EBA\u8D44\u6599-\u6536\u85CF\u67E5\u770B`, { ic: "bookmark" });
   }
 
-  // clip-pwa-2.1/js/v2/views/home.js
+  // clip-pwa-2.2/js/v2/views/home.js
   var POKE_LABELS = {
     "\u62CD\u4E86\u62CD{target}\u7684\u80A9\u8180": "\u62CD\u62CD\u80A9\u8180",
     "\u63C9\u4E86\u63C9{target}\u7684\u8111\u888B": "\u63C9\u63C9\u8111\u888B",
@@ -3977,8 +4385,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       if (!message.quoteId) return "";
       const q = getMessage(message.quoteId);
       if (!q) return "";
-      const qname = q.from === "me" ? "\u6211" : role.name;
-      return `<div class="v2-quote-block"><div class="v2-quote-head">${esc(qname)} \xB7 ${esc(hm(new Date(q.at)))}</div><div class="v2-quote-body">${esc((q.text || "\uFF08\u5185\u5BB9\uFF09").slice(0, 90))}</div></div>`;
+      const quoted = q.text || (q.kind === "image" ? "\u56FE\u7247" : q.kind === "sticker" ? "\u8868\u60C5\u5305" : "\uFF08\u5185\u5BB9\uFF09");
+      return `<div class="v2-quote-block"><div class="v2-quote-body">${esc(String(quoted).slice(0, 140))}</div></div>`;
     }
     function statusHtml(m) {
       if (m.from !== "me" || m.kind === "action" || m.kind === "system") return "";
@@ -4016,11 +4424,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         inner = `${quoteHtml}${m.image ? `<button class="v2-sticker-bubble" data-full-image data-full-name="${esc(m.text || "\u8868\u60C5\u5305")}"><img src="${esc(m.image)}" alt="${esc(m.text || "\u8868\u60C5\u5305")}" loading="lazy" decoding="async"></button>` : `<span>${esc(m.text || "\u8868\u60C5\u5305")}</span>`}`;
       } else if (m.kind === "emoji") {
         inner = `${quoteHtml}<div class="v2-emoji-bubble">${esc(m.text)}</div>`;
-      } else if (m.kind === "favorite") {
-        const c = m.meta?.collection || {};
-        inner = `${quoteHtml}<div class="v2-fav-bubble"><div class="v2-fav-label">${icon("bookmark")}${esc(collectionTypeText(c.type || "message"))} \xB7 \u6536\u85CF</div><div class="v2-fav-card">${c.title ? `<div class="v2-fav-title">${esc(c.title)}</div>` : ""}<div class="v2-fav-text">${esc(c.text || m.text || "")}</div></div></div>`;
       } else {
-        inner = `${quoteHtml}<div class="v2-bubble">${esc(m.text || "")}</div>`;
+        inner = `<div class="v2-bubble">${quoteHtml}<div class="v2-bubble-text">${esc(m.text || "")}</div></div>`;
       }
       return `<div class="msg-group ${isMe ? "me" : "ta"} v2-msg-group" data-mid="${m.id}">
       <button class="msg-avatar v2-msg-avatar" data-profile="${isMe ? "me" : role.id}" aria-label="\u67E5\u770B\u8D44\u6599">${avatarHtml(who, `sm ${isMe ? "me-avatar" : "role-avatar"}`)}</button>
@@ -4204,6 +4609,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-big-input-status"><span id="bigStatus">${q ? `\u5F15\u7528\uFF1A${esc((q.text || "").slice(0, 24))}` : "\u7EE7\u7EED\u8F93\u5165"}</span><span id="bigCount">${input.value.length} \u5B57</span></div>`,
         footer: `<button class="btn" id="bigCancel">\u53D6\u6D88</button><button class="btn green" id="bigSend">${icon("send")}\u53D1\u9001\u6D88\u606F</button>`,
         onMount(api) {
+          api.el.insertAdjacentHTML("afterbegin", '<div class="v2-sheet-grab" id="bigGrab" aria-hidden="true"><i></i></div>');
           const ta = api.body.querySelector("#bigInput");
           const toggle = api.el.querySelector("#bigToggle");
           const toggleLabel = api.el.querySelector("#bigToggleLabel");
@@ -4218,7 +4624,11 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             const expanded = api.el.classList.contains("expanded");
             title.textContent = expanded ? "\u62C9\u957F\u8F93\u5165\u6846" : "\u534A\u5C4F\u8F93\u5165";
             toggleLabel.textContent = expanded ? "\u5927\u9762\u79EF\u7F16\u8F91" : "\u9002\u5408\u8F83\u957F\u5185\u5BB9";
-            status.textContent = q ? `\u5F15\u7528\uFF1A${(q.text || "").slice(0, 24)}` : expanded ? "\u70B9\u51FB\u6536\u8D77\u53EF\u8FD4\u56DE\u534A\u5C4F" : "\u7EE7\u7EED\u8F93\u5165";
+            status.textContent = q ? `\u5F15\u7528\uFF1A${(q.text || "").slice(0, 24)}` : expanded ? "\u4E0B\u6ED1\u53EF\u8FD8\u539F\u534A\u5C4F" : "\u4E0A\u6ED1\u53EF\u62C9\u957F";
+          };
+          const setExpanded = (value) => {
+            api.el.classList.toggle("expanded", !!value);
+            syncTitle();
           };
           ta.addEventListener("input", () => {
             input.value = ta.value;
@@ -4227,9 +4637,46 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             setCount();
           });
           toggle.onclick = () => {
-            api.el.classList.toggle("expanded");
-            syncTitle();
+            setExpanded(!api.el.classList.contains("expanded"));
           };
+          const grab = api.el.querySelector("#bigGrab");
+          const head = api.el.querySelector(".sheet-head");
+          let drag = null;
+          const dragStart = (e) => {
+            if (e.target.closest("button, a, input, textarea, select")) return;
+            if (e.pointerType === "mouse" && e.button !== 0) return;
+            drag = { id: e.pointerId, y: e.clientY };
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+            }
+          };
+          const dragMove = (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            const dy = e.clientY - drag.y;
+            if (dy < -36 && !api.el.classList.contains("expanded")) {
+              setExpanded(true);
+              drag.y = e.clientY;
+            } else if (dy > 36 && api.el.classList.contains("expanded")) {
+              setExpanded(false);
+              drag.y = e.clientY;
+            }
+          };
+          const dragEnd = (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            drag = null;
+            try {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            } catch {
+            }
+          };
+          for (const el of [grab, head]) {
+            if (!el) continue;
+            el.addEventListener("pointerdown", dragStart);
+            el.addEventListener("pointermove", dragMove);
+            el.addEventListener("pointerup", dragEnd);
+            el.addEventListener("pointercancel", dragEnd);
+          }
           ta.addEventListener("keydown", (e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
@@ -4250,8 +4697,6 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             });
           };
           syncTitle();
-
-          // 软键盘适配：按可视视口把面板抬到键盘上方，避免输入框和底部按钮被挤压/遮挡
           const vv = window.visualViewport;
           const applyKb = () => {
             if (!vv) return;
@@ -4260,17 +4705,22 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           };
           applyKb();
           const onKb = () => applyKb();
-          if (vv) { vv.addEventListener("resize", onKb); vv.addEventListener("scroll", onKb); }
+          if (vv) {
+            vv.addEventListener("resize", onKb);
+            vv.addEventListener("scroll", onKb);
+          }
           window.addEventListener("resize", onKb);
           const obs = new MutationObserver(() => {
             if (!document.body.contains(api.el)) {
               obs.disconnect();
-              if (vv) { vv.removeEventListener("resize", onKb); vv.removeEventListener("scroll", onKb); }
+              if (vv) {
+                vv.removeEventListener("resize", onKb);
+                vv.removeEventListener("scroll", onKb);
+              }
               window.removeEventListener("resize", onKb);
             }
           });
           obs.observe(document.body, { childList: true, subtree: true });
-
           ta.focus();
           ta.selectionStart = ta.selectionEnd = ta.value.length;
           setCount();
@@ -4370,7 +4820,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             if (!c) return;
             sendMessage({
               roleId: role.id,
-              kind: "favorite",
+              kind: "text",
               text: c.text || c.title || "",
               meta: { collection: { id: c.id, type: c.type, title: c.title, author: c.author, text: c.text } }
             });
@@ -4586,7 +5036,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       if (!c) return;
       sendMessage({
         roleId: role.id,
-        kind: "favorite",
+        kind: "text",
         text: c.text || c.title || "",
         meta: { collection: { id: c.id, type: c.type, title: c.title, author: c.author, text: c.text } }
       });
@@ -4596,7 +5046,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     };
   }
 
-  // clip-pwa-2.1/js/v2/views/board.js
+  // clip-pwa-2.2/js/v2/views/board.js
   init_ui();
   init_icons();
   init_util();
@@ -5109,7 +5559,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     };
   }
 
-  // clip-pwa-2.1/js/v2/views/letters.js
+  // clip-pwa-2.2/js/v2/views/letters.js
   init_ui();
   init_icons();
   init_util();
@@ -5522,7 +5972,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     };
   }
 
-  // clip-pwa-2.1/js/v2/views/profiles.js
+  // clip-pwa-2.2/js/v2/views/profiles.js
   init_ui();
   init_icons();
   init_util();
@@ -5895,12 +6345,12 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     };
   }
 
-  // clip-pwa-2.1/js/v2/views/cards.js
+  // clip-pwa-2.2/js/v2/views/cards.js
   init_ui();
   init_icons();
   init_util();
 
-  // clip-pwa-2.1/js/v2/tool-client.js
+  // clip-pwa-2.2/js/v2/tool-client.js
   function toolConfig() {
     const c = db.data.ai.tools || {};
     const model = String(c.customModelId || c.model || "").trim();
@@ -5989,7 +6439,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     return { items: out, usage: res.usage, raw: res.content };
   }
 
-  // clip-pwa-2.1/js/v2/views/cards.js
+  // clip-pwa-2.2/js/v2/views/cards.js
   var CATS = [
     ["main", "\u4E3B\u5B57\u5361"],
     ["emoji", "Emoji"],
@@ -7437,7 +7887,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     };
   }
 
-  // clip-pwa-2.1/js/v2/views/wordbank.js
+  // clip-pwa-2.2/js/v2/views/wordbank.js
   init_ui();
   init_icons();
   init_util();
@@ -7563,7 +8013,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     };
   }
 
-  // clip-pwa-2.1/js/v2/views/ai.js
+  // clip-pwa-2.2/js/v2/views/ai.js
   init_ui();
   init_icons();
   init_util();
@@ -7644,7 +8094,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-ai-hero-tags"><span>\u804A\u5929\u8F93\u51FA</span><span>\u4EBA\u8BBE\u4E0E\u8BB0\u5FC6</span><span>\u5931\u8D25\u8BB0\u5F55</span></div>
       </div>
       <div class="v2-ai-switch-row">
-        <div><b>AI \u667A\u80FD\u4F53\u5F00\u5173</b><span>\u5F53\u524D\u89D2\u8272\uFF1A${esc(role.name)} \xB7 \u5F00\u542F\u540E\u6D88\u606F\u9875\u4E0D\u8D70\u4E3B\u5B57\u5361</span></div>
+        <div><b>AI \u667A\u80FD\u4F53\u5F00\u5173</b><span>\u5F53\u524D\u89D2\u8272\uFF1A${esc(role.name)} \xB7 \u5F00\u542F\u540E\u4F18\u5148\u4F7F\u7528\u804A\u5929\u6A21\u578B\uFF1B\u672A\u914D\u7F6E\u65F6\u4ECD\u8D70\u4E3B\u5B57\u5361</span></div>
         <button class="switch ${c.enabled ? "on" : ""}" id="aiPageToggle" aria-label="AI \u667A\u80FD\u4F53\u5F00\u5173"></button>
       </div>
       <div class="v2-section-label">\u804A\u5929\u6A21\u578B</div>
@@ -7666,7 +8116,9 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       db.data.ai.chat.enabled = !db.data.ai.chat.enabled;
       save();
       root.querySelector("#aiPageToggle").classList.toggle("on", db.data.ai.chat.enabled);
-      toast(db.data.ai.chat.enabled ? "AI \u667A\u80FD\u4F53\u5DF2\u5F00\u542F" : "AI \u667A\u80FD\u4F53\u5DF2\u5173\u95ED", { ic: "sparkles" });
+      const on = db.data.ai.chat.enabled;
+      toast(on ? "AI \u667A\u80FD\u4F53\u5DF2\u5F00\u542F" : "AI \u667A\u80FD\u4F53\u5DF2\u5173\u95ED", { ic: "sparkles" });
+      refreshAiConfigReminder(on);
     };
     return () => {
     };
@@ -7720,6 +8172,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         if (activateModel(kind, b.dataset.select)) {
           draw();
           toast("\u5DF2\u5207\u6362\u6A21\u578B", { ic: "check" });
+          if (kind === "chat") refreshAiConfigReminder();
         }
       });
       host.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => {
@@ -7808,6 +8261,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         clearModelKey(kind, existing.id);
         draft.key = "";
         toast("\u5BC6\u94A5\u5DF2\u6E05\u9664", { ic: "trash" });
+        if (isChat) refreshAiConfigReminder();
         draw();
       };
       root.querySelector("#testConnection").onclick = async () => {
@@ -7895,6 +8349,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           save();
         }
         toast("\u6A21\u578B\u8BBE\u7F6E\u5DF2\u4FDD\u5B58", { ic: "check" });
+        if (isChat) refreshAiConfigReminder();
         back(routes2.list);
       };
     };
@@ -8319,7 +8774,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     });
   }
 
-  // clip-pwa-2.1/js/v2/views/settings-chat.js
+  // clip-pwa-2.2/js/v2/views/settings-chat.js
   init_ui();
   init_icons();
   init_util();
@@ -8371,13 +8826,14 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     }
     function drawMsg() {
       const st = db.data.settings.chat;
-      const aiOn = !!db.data.ai.chat.enabled;
+      const aiOn = !!db.data.ai.chat.enabled && chatConfigReady().ok;
       body.innerHTML = `<div class="v2-set-card">
         ${toggleRow("\u5F15\u7528\u56DE\u590D", "", st.quote, "quote")}
         ${toggleRow("\u5DF2\u8BFB\u56DE\u6267", "", st.readReceipt, "readReceipt")}
         <div class="v2-sub-choice"><span>\u56DE\u6267\u6837\u5F0F</span><div class="v2-seg"><button data-style="text" class="${st.receiptStyle === "text" ? "on" : ""}">\u6587\u5B57</button><button data-style="icon" class="${st.receiptStyle === "icon" ? "on" : ""}">\u56FE\u5F62</button></div></div>
         ${toggleRow("\u5DF2\u8BFB\u4E0D\u56DE", "", st.readNoReply, "readNoReply")}
         ${toggleRow("\u6B63\u5728\u8F93\u5165", "", st.typing, "typing")}
+        ${toggleRow("\u968F\u673A\u6765\u7535", "\u6BCF\u9694\u4E00\u6BB5\u65F6\u95F4\u6709\u6982\u7387\u4E3B\u52A8\u6765\u7535", st.callIncoming !== false, "callIncoming")}
       </div>
       <div class="v2-section-label">\u56DE\u590D\u8282\u594F <span>\u9488\u5BF9\u6BCF\u6B21\u89E6\u53D1</span></div>
       <div class="v2-set-card">
@@ -8399,6 +8855,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         if (k === "quote" || k === "readReceipt" || k === "readNoReply" || k === "typing") {
           onSettingsChanged();
         }
+        if (k === "callIncoming") refreshCallScheduler();
       });
       body.querySelectorAll("[data-style]").forEach((b) => b.onclick = () => {
         st.receiptStyle = b.dataset.style;
@@ -8616,7 +9073,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     };
   }
 
-  // clip-pwa-2.1/js/v2/views/settings-data.js
+  // clip-pwa-2.2/js/v2/views/settings-data.js
   init_ui();
   init_icons();
   init_util();
@@ -9117,7 +9574,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     };
   }
 
-  // clip-pwa-2.1/js/v2/views/misc.js
+  // clip-pwa-2.2/js/v2/views/misc.js
   init_ui();
   init_icons();
   init_util();
@@ -9215,8 +9672,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       const sec = st.seconds || 0;
       const mm = String(Math.floor(sec / 60)).padStart(2, "0");
       const ss = String(sec % 60).padStart(2, "0");
-      const status = st.state === "calling" ? "\u6B63\u5728\u547C\u53EB\u2026" : st.state === "connected" ? `${mm}:${ss}` : st.state === "rejected" ? "\u5BF9\u65B9\u62D2\u7EDD\u4E86\u901A\u8BDD" : st.state === "missed" ? "\u672A\u63A5\u542C" : st.state === "cancelled" ? "\u5DF2\u53D6\u6D88" : "\u901A\u8BDD\u7ED3\u675F";
-      const sub = st.state === "calling" ? "\u7B49\u5F85\u5BF9\u65B9\u63A5\u542C\uFF0C\u901A\u8BDD\u5185\u5BB9\u4E0D\u4F1A\u81EA\u52A8\u5F55\u97F3" : st.state === "connected" ? "\u6B63\u5728\u901A\u8BDD" : "";
+      const status = st.state === "calling" ? "\u6B63\u5728\u547C\u53EB\u2026" : st.state === "connected" ? `${mm}:${ss}` : st.state === "incoming" ? "\u6765\u7535" : st.state === "rejected" ? "\u5BF9\u65B9\u62D2\u7EDD\u4E86\u901A\u8BDD" : st.state === "missed" ? "\u672A\u63A5\u542C" : st.state === "cancelled" ? "\u5DF2\u53D6\u6D88" : "\u901A\u8BDD\u7ED3\u675F";
+      const sub = st.state === "calling" ? "\u7B49\u5F85\u5BF9\u65B9\u63A5\u542C\uFF0C\u901A\u8BDD\u5185\u5BB9\u4E0D\u4F1A\u81EA\u52A8\u5F55\u97F3" : st.state === "connected" ? "\u6B63\u5728\u901A\u8BDD" : st.state === "incoming" ? "\u63A5\u542C\u6216\u62D2\u63A5\u8FD9\u901A\u6765\u7535" : "";
       const endLabel = st.state === "calling" ? "\u53D6\u6D88\u547C\u53EB" : "\u7ED3\u675F\u901A\u8BDD";
       root.innerHTML = `<div class="v2-call-page">
       <div class="v2-call-top">
@@ -9234,7 +9691,10 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-call-endlabel">${esc(endLabel)}</div>
       </div>
     </div>`;
-      root.querySelector("#callMin").onclick = () => back("/home");
+      root.querySelector("#callMin").onclick = () => {
+        setCallMinimized(true);
+        back("/home");
+      };
       root.querySelector("#callHang").onclick = () => {
         hangupCall();
       };
@@ -9252,7 +9712,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     };
   }
 
-  // clip-pwa-2.1/js/v2/main.js
+  // clip-pwa-2.2/js/v2/main.js
   var Redirect = (to) => () => {
     go(to, { replace: true });
     return () => {
@@ -9337,6 +9797,13 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     if (document.hidden) save(true);
   });
   window.addEventListener("pagehide", () => save(true));
+  function syncAppHeight() {
+    const h = window.innerHeight;
+    if (h > 0) document.documentElement.style.setProperty("--app-h", h + "px");
+  }
+  syncAppHeight();
+  window.addEventListener("resize", syncAppHeight);
+  window.addEventListener("orientationchange", syncAppHeight);
   (async function boot() {
     try {
       await dbReady;
@@ -9346,7 +9813,9 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     }
     start();
     mountCallOverlay();
+    refreshCallScheduler();
     if (typeof window.__removeBootSplash === "function") window.__removeBootSplash();
+    refreshAiConfigReminder(true);
     window.__clip = { db, go, save, fastForward, tick };
     setTimeout(() => {
       try {

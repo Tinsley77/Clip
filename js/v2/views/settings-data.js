@@ -1,11 +1,9 @@
 import { db, save, getWebdavPass, setWebdavPass, SCOPES, storageUsed, importData, flushSave } from '../store.js';
-import {
-  exportSnapshotFile, backupToWebdav, openImportPicker, loadImportFile, maybeAutoBackup, runReminderIfDue,
-} from '../data.js';
+import { exportSnapshotFile, backupToWebdav, loadImportFile } from '../data.js';
 import { go, back } from '../../router.js';
-import { toast, openSheet, confirmDialog } from '../../ui.js';
+import { toast, confirmDialog } from '../../ui.js';
 import { icon } from '../../icons.js';
-import { esc, fmtBytes, fmtDateTime, fmtDateCN } from '../../util.js';
+import { esc, fmtBytes, fmtDateCN } from '../../util.js';
 
 export default function DataSettings(root) {
   root.innerHTML = `<div class="page v2-data-page">
@@ -59,134 +57,6 @@ function reminderLabel() {
   return `每周${['日', '一', '二', '三', '四', '五', '六'][r.day || 0]} ${r.time || '20:00'}`;
 }
 
-function openExportSheet() {
-  let scopes = SCOPES.map(s => s[0]);
-  const api = openSheet({
-    title: '本地导出',
-    body: `<div class="v2-section-label">导出范围</div><div class="v2-export-scopes">${SCOPES.map(([k, n]) => `<button class="v2-scope-check on" data-scope="${k}"><span>${icon('check')}</span>${n}</button>`).join('')}</div>
-      <div class="v2-info-box">${icon('info')} 不包含 API 密钥和 WebDAV 密码。图片和附件包含在对应内容里。</div>
-      <button class="btn primary block" id="doExport">${icon('download')}生成本地备份包</button>`,
-    onMount(a) {
-      a.body.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => {
-        const k = b.dataset.scope;
-        if (scopes.includes(k)) scopes = scopes.filter(x => x !== k); else scopes.push(k);
-        b.classList.toggle('on', scopes.includes(k));
-        b.querySelector('span').innerHTML = scopes.includes(k) ? icon('check') : '';
-      });
-      a.body.querySelector('#doExport').onclick = () => {
-        if (!scopes.length) { toast('至少选择一类内容', { ic: 'info' }); return; }
-        exportSnapshotFile(scopes); a.close();
-      };
-    },
-  });
-  return api;
-}
-
-function openWebdavSheet() {
-  const w = db.data.settings.data.webdav || { url: '', user: '', path: '/Clip/' };
-  const pass = getWebdavPass();
-  openSheet({
-    title: 'WebDAV 设置',
-    body: `<div class="v2-edit-field"><div class="v2-field-head"><span>服务器地址</span><span>必填</span></div><input class="input" id="wUrl" value="${esc(w.url || '')}" placeholder="https://example.com/dav/"></div>
-      <div class="v2-edit-field"><div class="v2-field-head"><span>账号</span><span>选填</span></div><input class="input" id="wUser" value="${esc(w.user || '')}" placeholder="username"></div>
-      <div class="v2-edit-field"><div class="v2-field-head"><span>密码</span><span>${pass ? '已保存' : '选填'}</span></div><input class="input" type="password" id="wPass" placeholder="${pass ? '已保存，留空不修改' : 'password'}"></div>
-      <div class="v2-edit-field"><div class="v2-field-head"><span>远程目录</span><span>选填</span></div><input class="input" id="wPath" value="${esc(w.path || '/Clip/')}" placeholder="/Clip/"></div>
-      <button class="btn primary block" id="saveWebdav">保存 WebDAV 设置</button>`,
-    onMount(a) {
-      a.body.querySelector('#saveWebdav').onclick = () => {
-        const url = a.body.querySelector('#wUrl').value.trim();
-        const user = a.body.querySelector('#wUser').value.trim();
-        const path = a.body.querySelector('#wPath').value.trim() || '/Clip/';
-        const newPass = a.body.querySelector('#wPass').value;
-        db.data.settings.data.webdav = { url, user, path };
-        if (newPass) setWebdavPass(newPass);
-        save(); a.close(() => { toast('WebDAV 设置已保存', { ic: 'check' }); rootReload(); });
-      };
-    },
-  });
-}
-
-function openRecordsSheet() {
-  const records = db.data.settings.data.backupRecords || [];
-  const api = openSheet({
-    title: 'WebDAV 备份',
-    body: `<div class="v2-backup-hero"><small>WEBDAV BACKUP</small><h2>${records[0]?.status === 'ok' ? '最近备份成功' : (records[0] ? '最近备份失败' : '还没有备份')}</h2><p>${records[0] ? esc(fmtDateTime(records[0].at)) + ' · ' + esc(records[0].filename || '') : '保存到一个你自己的 WebDAV 目录。'}</p></div>
-      <div class="v2-section-label">备份记录 · 最近 ${records.length} 次</div>
-      ${records.length ? records.map(r => `<div class="v2-record-row"><span class="v2-record-ico">${icon('archive')}</span><div><b>${esc(r.filename || '备份')}</b><span>${esc(fmtDateTime(r.at))} · ${esc(fmtBytes(r.size || 0))}</span></div><em class="${r.status === 'ok' ? '' : 'err'}">${r.status === 'ok' ? '成功' : '失败'}</em></div>`).join('') : '<div class="v2-empty-line">还没有备份记录。</div>'}
-      <button class="btn primary block" id="recordsBackup">${icon('cloud')}立即备份到 WebDAV</button>`,
-    onMount(a) {
-      a.body.querySelector('#recordsBackup').onclick = async () => {
-        try { await backupToWebdav(); a.close(() => rootReload()); }
-        catch (e) { toast(e.message || '备份失败', { ic: 'alert' }); }
-      };
-    },
-  });
-  return api;
-}
-
-function reminderDayOptions(freq, day) {
-  if (freq === 'monthly') {
-    const d = Math.max(1, Math.min(31, Number(day) || 1));
-    return Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${i + 1 === d ? 'selected' : ''}>${i + 1} 日</option>`).join('');
-  }
-  const d = Math.max(0, Math.min(6, Number(day) || 0));
-  return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'].map((n, i) => `<option value="${i}" ${i === d ? 'selected' : ''}>${n}</option>`).join('');
-}
-
-function openReminderSheet() {
-  const r = db.data.settings.data.reminder || { on: true, freq: 'weekly', day: 0, time: '20:00' };
-  const initialDay = r.freq === 'monthly' ? Math.max(1, Math.min(31, Number(r.day) || 1)) : Math.max(0, Math.min(6, Number(r.day) || 0));
-  openSheet({
-    title: '备份提醒',
-    body: `<div class="v2-set-row"><div><b>备份提醒</b><span>按下面的周期显示提醒</span></div><button class="switch ${r.on ? 'on' : ''}" id="remOn"></button></div>
-      <div class="v2-section-label">提醒频率</div>
-      <div class="sheet-actions v2-rem-freq">${[['daily', '每天', '每天提醒检查一次数据备份'], ['weekly', '每周', '在指定星期和时间提醒'], ['monthly', '每月', '每月固定日期提醒']].map(([k, n, d]) => `<button class="act ${r.freq === k ? 'on' : ''}" data-freq="${k}"><span class="v2-batch-radio">${r.freq === k ? icon('check') : ''}</span><span style="flex:1;text-align:left"><b>${n}</b><br><small>${d}</small></span></button>`).join('')}</div>
-      <div class="v2-edit-field"><div class="v2-field-head"><span>提醒时间</span><span>本地设备时间</span></div><div class="v2-time-row"><input type="time" id="remTime" value="${esc(r.time || '20:00')}"><select class="input" id="remDay" ${r.freq === 'daily' ? 'hidden' : ''}>${reminderDayOptions(r.freq, initialDay)}</select></div></div>
-      <div class="v2-profile-row"><span>系统通知权限</span><span id="notifyState">${('Notification' in window) ? (Notification.permission === 'granted' ? '已允许' : (Notification.permission === 'denied' ? '已拒绝' : '未允许')) : '不支持'}</span></div>
-      <button class="btn primary block" id="saveReminder">保存备份提醒</button>`,
-    onMount(a) {
-      let on = !!r.on, freq = r.freq, day = initialDay;
-      const daySel = a.body.querySelector('#remDay');
-      const syncDay = () => {
-        daySel.hidden = freq === 'daily';
-        if (freq === 'monthly') { day = Math.max(1, Math.min(31, day || 1)); }
-        else { day = Math.max(0, Math.min(6, day || 0)); }
-        daySel.innerHTML = reminderDayOptions(freq, day);
-        daySel.value = String(day);
-      };
-      a.body.querySelector('#remOn').onclick = e => { on = !on; e.currentTarget.classList.toggle('on', on); };
-      a.body.querySelectorAll('[data-freq]').forEach(b => b.onclick = () => {
-        freq = b.dataset.freq;
-        a.body.querySelectorAll('[data-freq]').forEach(x => { x.classList.toggle('on', x === b); x.querySelector('.v2-batch-radio').innerHTML = x === b ? icon('check') : ''; });
-        if (freq === 'monthly') day = 1; else if (freq === 'weekly') day = 0;
-        syncDay();
-      });
-      daySel.addEventListener('change', () => { day = +daySel.value; });
-      syncDay();
-      a.body.querySelector('#saveReminder').onclick = async () => {
-        const time = a.body.querySelector('#remTime').value || '20:00';
-        const d = +daySel.value || 0;
-        db.data.settings.data.reminder = { ...r, on, freq, day: d, time };
-        save(); a.close(); toast('备份提醒已保存', { ic: 'check' }); rootReload();
-        if (on && 'Notification' in window && Notification.permission === 'default') {
-          try { await Notification.requestPermission(); } catch {}
-        }
-      };
-    },
-  });
-}
-
-function rootReload() {
-  const screen = document.getElementById('screen');
-  if (!screen) return;
-  const page = screen.firstElementChild;
-  if (!page) return;
-  if (location.hash.startsWith('#/settings/data')) {
-    const ev = new Event('hashchange');
-    window.dispatchEvent(ev);
-  }
-}
-
 function slashDateTime(ms) {
   const d = new Date(ms);
   const p = n => String(n).padStart(2, '0');
@@ -234,7 +104,7 @@ export function DataImportView(root) {
         <button class="btn primary block" id="chooseImport">${icon('upload')}选择备份文件</button>
       </div>
     </div>`;
-    root.querySelector('#btnBack').onclick = () => go('/settings/data');
+    root.querySelector('#btnBack').onclick = () => back('/settings/data');
     root.querySelector('#chooseImport').onclick = beginLocalImport;
     return () => {};
   }
@@ -274,7 +144,7 @@ export function DataImportView(root) {
         <button class="btn primary block" id="checkImport" style="margin-top:auto;flex:none">${icon('upload')}检查并继续</button>
       </div>
     </div>`;
-    root.querySelector('#btnBack').onclick = () => go('/settings/data');
+    root.querySelector('#btnBack').onclick = () => back('/settings/data');
     root.querySelectorAll('[data-import-mode]').forEach(b => b.onclick = () => { mode = b.dataset.importMode; draw(); });
     root.querySelector('#checkImport').onclick = async () => {
       const ok = await confirmDialog({
@@ -339,7 +209,7 @@ export function DataExportView(root) {
         <button class="btn green block v2-persona-save" id="doExport">${icon('download')}生成本地备份包</button>
       </div>
     </div>`;
-    root.querySelector('#btnBack').onclick = () => go('/settings/data');
+    root.querySelector('#btnBack').onclick = () => back('/settings/data');
     root.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => {
       const k = b.dataset.scope;
       if (scopes.includes(k)) scopes = scopes.filter(x => x !== k); else scopes.push(k);
@@ -415,7 +285,7 @@ export function WebdavSettingsView(root) {
       <button class="btn green block v2-persona-save" id="saveWebdav">${icon('check')}保存 WebDAV 设置</button>
     </div>
   </div>`;
-  root.querySelector('#btnBack').onclick = () => go('/settings/data');
+  root.querySelector('#btnBack').onclick = () => back('/settings/data');
   root.querySelector('#togglePass').onclick = () => {
     const inp = root.querySelector('#wPass');
     inp.type = inp.type === 'password' ? 'text' : 'password';
@@ -449,7 +319,7 @@ export function WebdavSettingsView(root) {
     if (changed) { w.lastTestAt = 0; w.lastTestOk = false; w.lastTestMessage = ''; w.lastTestUrl = ''; w.lastTestUser = ''; }
     if (newPass) setWebdavPass(newPass);
     save(); toast('WebDAV 设置已保存', { ic: 'check' });
-    go('/settings/data', { replace: true });
+    back('/settings/data');
   };
   return () => {};
 }
@@ -477,7 +347,7 @@ export function BackupRecordsView(root) {
         <button class="btn primary block" id="recordsBackup" style="margin-top:auto;flex:none" ${busy ? 'disabled' : ''}>${icon('cloud')}${busy ? '正在备份…' : '立即备份到 WebDAV'}</button>
       </div>
     </div>`;
-    root.querySelector('#btnBack').onclick = () => go('/settings/data');
+    root.querySelector('#btnBack').onclick = () => back('/settings/data');
     root.querySelector('#recordsBackup').onclick = async () => {
       if (busy) return;
       busy = true; draw();
@@ -530,7 +400,7 @@ export function BackupReminderView(root) {
         <button class="btn green block v2-persona-save" id="saveReminder">${icon('check')}保存备份提醒</button>
       </div>
     </div>`;
-    root.querySelector('#btnBack').onclick = () => go('/settings/data');
+    root.querySelector('#btnBack').onclick = () => back('/settings/data');
     root.querySelector('#remOn').onclick = () => { on = !on; draw(); };
     root.querySelectorAll('[data-freq]').forEach(b => b.onclick = () => {
       freq = b.dataset.freq;
@@ -556,7 +426,7 @@ export function BackupReminderView(root) {
       if (on && 'Notification' in window && Notification.permission === 'default') {
         try { await Notification.requestPermission(); } catch {}
       }
-      go('/settings/data', { replace: true });
+      back('/settings/data');
     };
   };
   draw();

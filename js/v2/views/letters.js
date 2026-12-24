@@ -160,7 +160,7 @@ export function ComposeView(root, ctx) {
     });
     toast('已寄出', { ic: 'check' });
     composeDraft = null;
-    go('/letter/' + l.id);
+    go('/letter/' + l.id, { replace: true });
   };
   root.querySelectorAll('[data-tool]').forEach(b => b.onclick = async () => {
     if (b.dataset.tool === 'emoji') {
@@ -204,7 +204,7 @@ export function ComposeView(root, ctx) {
             if (!items.length) { grid.innerHTML = `<div class="v2-panel-empty">这里还没有内容，去字卡库添加</div>`; return; }
             grid.className = 'v2-emoji-picker' + (name === '动作词' ? ' actions' : '');
             grid.innerHTML = items.map(c => {
-              if (c.cat === 'sticker') return `<button class="v2-letter-emoji-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || '')}" alt="${esc(c.text || '')}"></button>`;
+              if (c.cat === 'sticker') return `<button class="v2-letter-emoji-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || '')}" alt="${esc(c.text || '')}" loading="lazy" decoding="async"></button>`;
               if (c.cat === 'poke') {
                 const label = c.label || String(c.text || '').replace(/\{target\}/g, role.name);
                 return `<button class="v2-letter-emoji-cell text" data-card="${esc(c.id)}">${esc(label)}</button>`;
@@ -291,7 +291,7 @@ export function PhotoPickView(root) {
     const addBtn = `<button class="v2-photo-tile v2-photo-add" id="photoAdd" ${selected.length >= max ? 'disabled' : ''}>${icon('plus')}<span>从设备选择</span></button>`;
     grid.innerHTML = addBtn + list().map(src => {
       const idx = selected.indexOf(src);
-      return `<button class="v2-photo-tile ${idx >= 0 ? 'on' : ''}" data-photo="${esc(src)}"><img src="${esc(src)}" alt="照片">${idx >= 0 ? `<i>${idx + 1}</i>` : ''}</button>`;
+      return `<button class="v2-photo-tile ${idx >= 0 ? 'on' : ''}" data-photo="${esc(src)}"><img src="${esc(src)}" alt="照片" loading="lazy" decoding="async">${idx >= 0 ? `<i>${idx + 1}</i>` : ''}</button>`;
     }).join('');
     const addTile = grid.querySelector('#photoAdd');
     if (addTile) addTile.onclick = async () => {
@@ -313,9 +313,9 @@ export function PhotoPickView(root) {
   const commit = () => {
     if (!composeDraft) return;
     composeDraft.images = selected.slice();
-    go('/compose' + (composeDraft.replyToId ? '?replyTo=' + encodeURIComponent(composeDraft.replyToId) : ''));
+    back('/compose' + (composeDraft.replyToId ? '?replyTo=' + encodeURIComponent(composeDraft.replyToId) : ''));
   };
-  root.querySelector('#photoBack').onclick = () => go('/compose' + (draft.replyToId ? '?replyTo=' + encodeURIComponent(draft.replyToId) : ''));
+  root.querySelector('#photoBack').onclick = () => back('/compose' + (draft.replyToId ? '?replyTo=' + encodeURIComponent(draft.replyToId) : ''));
   root.querySelector('#photoDone').onclick = commit;
   root.querySelector('#photoAddDone').onclick = commit;
   draw();
@@ -326,7 +326,7 @@ export function LetterView(root, ctx) {
   const letter = getLetter(ctx.params.id);
   if (!letter) {
     root.innerHTML = `<div class="page">${emptyState({ ic: 'mail', title: '这封信不见了', text: '可能已经被删除。', action: '<button class="btn primary" id="b">回信封</button>' })}</div>`;
-    root.querySelector('#b').onclick = () => go('/letters', { replace: true });
+    root.querySelector('#b').onclick = () => back('/letters');
     return () => {};
   }
   const role = activeRole();
@@ -374,8 +374,11 @@ export function LetterView(root, ctx) {
   root.querySelector('#btnDelete').onclick = async () => {
     if (!(await confirmDialog({ title: incoming ? '删除这封来信？' : '删除这封信？', text: incoming ? '将删除这封信和其中的图片，无法恢复。' : '这封信将从本地移除，无法恢复。', ok: '确认删除', danger: true }))) return;
     db.data.letters = db.data.letters.filter(l => l.id !== letter.id);
-    save(); toast('已删除', { ic: 'trash' }); go('/letters');
+    save(); toast('已删除', { ic: 'trash' }); back('/letters');
   };
-  root.querySelectorAll('[data-full-image]').forEach(b => b.onclick = () => openImageViewer({ src: b.dataset.fullImage, name: '信件图片' }));
+  root.querySelectorAll('[data-full-image]').forEach(b => b.onclick = () => {
+    const src = b.dataset.fullImage || b.querySelector('img')?.src || '';
+    if (src) openImageViewer({ src, name: '信件图片' });
+  });
   return () => {};
 }

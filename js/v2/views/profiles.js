@@ -144,7 +144,7 @@ export function ProfileEditView(root, ctx) {
       <button class="btn green block v2-persona-save" id="saveProfile">${icon('check')} 保存${isMe ? '个人资料' : ' TA 资料'}</button>
     </div>
   </div>`;
-  root.querySelector('#btnBack').onclick = () => { profileDraft = null; profileDraftIsMe = null; go(isMe ? '/profile/me' : '/profile/ta'); };
+  root.querySelector('#btnBack').onclick = () => { profileDraft = null; profileDraftIsMe = null; back(isMe ? '/profile/me' : '/profile/ta'); };
   root.querySelector('#editName').addEventListener('input', e => { draft.name = e.target.value; redrawAvatar(); });
   root.querySelector('#editAvatarBtn').onclick = () => openAvatarSheet(isMe, draft, redrawAvatar);
   root.querySelector('#goNames').onclick = () => go(isMe ? '/profile/me/names?from=edit' : '/profile/ta/names?from=edit');
@@ -164,7 +164,7 @@ export function ProfileEditView(root, ctx) {
     }
     save(); profileDraft = null; profileDraftIsMe = null;
     toast('已保存', { ic: 'check' });
-    go(isMe ? '/profile/me' : '/profile/ta', { replace: true });
+    back(isMe ? '/profile/me' : '/profile/ta');
   };
   drawNicks();
   return () => {};
@@ -221,7 +221,7 @@ export function ProfileNamesView(root, ctx) {
     </div>
   </div>`;
   draw();
-  root.querySelector('#btnBack').onclick = () => go(fromEdit ? (isMe ? '/profile/me/edit' : '/profile/ta/edit') : (isMe ? '/profile/me' : '/profile/ta'));
+  root.querySelector('#btnBack').onclick = () => back(fromEdit ? (isMe ? '/profile/me/edit' : '/profile/ta/edit') : (isMe ? '/profile/me' : '/profile/ta'));
   root.querySelector('#addNameRow').onclick = openAdd;
   root.querySelector('#addNameBottom').onclick = openAdd;
   return () => {};
@@ -282,7 +282,7 @@ export function CollectionView(root, ctx) {
   const c = getCollection(ctx.params.id);
   if (!c) {
     root.innerHTML = `<div class="page">${emptyState({ ic: 'bookmark', title: '这条收藏不见了', text: '可能已经被删除。', action: '<button class="btn primary" id="b">回收藏</button>' })}</div>`;
-    root.querySelector('#b').onclick = () => go('/collections', { replace: true });
+    root.querySelector('#b').onclick = () => back('/collections');
     return () => {};
   }
   const role = roleById(c.roleId) || activeRole();
@@ -328,7 +328,7 @@ export function CollectionView(root, ctx) {
   };
   root.querySelector('#removeCollection').onclick = async () => {
     if (!(await confirmDialog({ title: '取消收藏？', text: '只会移除收藏记录，不会删除原内容。', ok: '取消收藏', danger: true }))) return;
-    removeCollection(c.id); toast('已取消收藏', { ic: 'bookmark' }); go('/collections');
+    removeCollection(c.id); toast('已取消收藏', { ic: 'bookmark' }); back('/collections');
   };
   return () => {};
 }

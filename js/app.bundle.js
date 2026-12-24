@@ -494,10 +494,18 @@
   var IDB_NAME = "clip-pwa-v2";
   var IDB_STORE = "kv";
   var IDB_DATA = "data";
+  var IDB_MEDIA_PREFIX = "media:";
+  var MEDIA_REF_PREFIX = "clip-media:";
+  var MEDIA_MIN_LEN = 512;
   var idbPromise = null;
-  var storedBytes = 0;
   var saveTimer = null;
   var pendingSave = Promise.resolve();
+  var saveDirty = false;
+  var embeddedMediaFound = false;
+  var needsMediaCompaction = false;
+  var mediaById = /* @__PURE__ */ new Map();
+  var mediaIdByData = /* @__PURE__ */ new Map();
+  var persistedMedia = /* @__PURE__ */ new Set();
   function idbOpen() {
     if (!idbPromise) {
       idbPromise = new Promise((resolve, reject) => {
@@ -538,22 +546,118 @@
       req.onerror = () => reject(req.error);
     });
   }
-  async function idbSet(key, value) {
+  async function idbSetMany(entries) {
     const idb = await idbOpen();
     return new Promise((resolve, reject) => {
       const tx = idb.transaction(IDB_STORE, "readwrite");
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
-      tx.objectStore(IDB_STORE).put(value, key);
+      const store = tx.objectStore(IDB_STORE);
+      for (const [key, value] of entries) store.put(value, key);
     });
   }
-  function byteLength(text) {
-    try {
-      return new Blob([text]).size;
-    } catch {
-      return text.length * 2;
+  async function idbReadMedia() {
+    const idb = await idbOpen();
+    return new Promise((resolve, reject) => {
+      const tx = idb.transaction(IDB_STORE, "readonly");
+      const store = tx.objectStore(IDB_STORE);
+      const range = IDBKeyRange.bound(IDB_MEDIA_PREFIX, IDB_MEDIA_PREFIX + "\uFFFF");
+      const keysReq = store.getAllKeys(range);
+      const valsReq = store.getAll(range);
+      tx.oncomplete = () => {
+        const keys = keysReq.result || [];
+        const vals = valsReq.result || [];
+        const out = [];
+        for (let i = 0; i < keys.length && i < vals.length; i++) {
+          out.push([String(keys[i]).slice(IDB_MEDIA_PREFIX.length), vals[i]]);
+        }
+        resolve(out);
+      };
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("\u8BFB\u53D6\u5A92\u4F53\u5931\u8D25"));
+    });
+  }
+  async function idbClear() {
+    const idb = await idbOpen();
+    return new Promise((resolve, reject) => {
+      const tx = idb.transaction(IDB_STORE, "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("\u6E05\u7A7A IndexedDB \u5931\u8D25"));
+      tx.objectStore(IDB_STORE).clear();
+    });
+  }
+  function measureSize(value) {
+    if (value === null || value === void 0) return 0;
+    const type = typeof value;
+    if (type === "string") return value.length * 2;
+    if (type === "number") return 8;
+    if (type === "boolean") return 4;
+    if (Array.isArray(value)) {
+      let bytes = 0;
+      for (let i = 0; i < value.length; i++) bytes += measureSize(value[i]);
+      return bytes;
     }
+    if (type === "object") {
+      let bytes = 0;
+      for (const key of Object.keys(value)) bytes += key.length * 2 + measureSize(value[key]);
+      return bytes;
+    }
+    return 0;
+  }
+  function rememberMedia(id, dataUrl) {
+    mediaById.set(id, dataUrl);
+    mediaIdByData.set(dataUrl, id);
+  }
+  function mediaIdFor(dataUrl) {
+    let id = mediaIdByData.get(dataUrl);
+    if (!id) {
+      id = uid("md");
+      mediaIdByData.set(dataUrl, id);
+      mediaById.set(id, dataUrl);
+    }
+    return id;
+  }
+  function extractMedia(value, used) {
+    if (typeof value === "string") {
+      if (value.length >= MEDIA_MIN_LEN && value.startsWith("data:")) {
+        const id = mediaIdFor(value);
+        used.add(id);
+        return MEDIA_REF_PREFIX + id;
+      }
+      return value;
+    }
+    if (Array.isArray(value)) {
+      const out = new Array(value.length);
+      for (let i = 0; i < value.length; i++) out[i] = extractMedia(value[i], used);
+      return out;
+    }
+    if (value && typeof value === "object") {
+      const out = {};
+      for (const key of Object.keys(value)) out[key] = extractMedia(value[key], used);
+      return out;
+    }
+    return value;
+  }
+  function hydrateMedia(value) {
+    if (typeof value === "string") {
+      if (value.startsWith(MEDIA_REF_PREFIX)) {
+        const id = value.slice(MEDIA_REF_PREFIX.length);
+        return mediaById.get(id) ?? value;
+      }
+      if (value.length >= MEDIA_MIN_LEN && value.startsWith("data:")) embeddedMediaFound = true;
+      return value;
+    }
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) value[i] = hydrateMedia(value[i]);
+      return value;
+    }
+    if (value && typeof value === "object") {
+      for (const key of Object.keys(value)) value[key] = hydrateMedia(value[key]);
+      return value;
+    }
+    return value;
   }
   var SCOPES = [
     ["chat", "\u804A\u5929\u6D88\u606F"],
@@ -1192,12 +1296,19 @@
   async function initDb() {
     let data = null;
     let fromIdb = false;
+    embeddedMediaFound = false;
     try {
       const raw = await idbGet(IDB_DATA);
-      if (typeof raw === "string" && raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.version >= 20) {
-          data = normalizeLoaded(parsed);
+      if (raw) {
+        const mediaPairs = await idbReadMedia();
+        for (const [id, value] of mediaPairs) {
+          rememberMedia(id, value);
+          persistedMedia.add(id);
+        }
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        const hydrated = hydrateMedia(parsed);
+        if (hydrated && hydrated.version >= 20) {
+          data = normalizeLoaded(hydrated);
           fromIdb = true;
         }
       }
@@ -1206,24 +1317,9 @@
     }
     if (!data) {
       data = normalizeLoaded(loadLocalData());
-      try {
-        await idbSet(IDB_DATA, JSON.stringify(data));
-        try {
-          localStorage.removeItem(KEY);
-          localStorage.removeItem(OLD_KEY);
-        } catch {
-        }
-      } catch (e) {
-        console.warn("IndexedDB \u4E0D\u53EF\u7528\uFF0C\u7EE7\u7EED\u4F7F\u7528 localStorage", e);
-        try {
-          localStorage.setItem(KEY, JSON.stringify(data));
-          localStorage.removeItem(OLD_KEY);
-        } catch (e2) {
-        }
-      }
     }
+    needsMediaCompaction = embeddedMediaFound;
     db.data = data;
-    storedBytes = byteLength(JSON.stringify(data));
     try {
       localStorage.setItem(META_KEY, JSON.stringify({ savedAt: Date.now(), version: data.version, storage: fromIdb ? "idb" : "idb-migrated" }));
     } catch {
@@ -1231,24 +1327,44 @@
     migrateModelSecrets();
     syncActiveModelKey("chat");
     syncActiveModelKey("tools");
+    if (!fromIdb) {
+      try {
+        await writeSnapshot();
+      } catch {
+      }
+    }
     return data;
   }
   var dbReady = initDb();
   function writeSnapshot() {
     if (!db.data) return Promise.resolve();
-    const json = JSON.stringify(db.data);
-    storedBytes = byteLength(json);
+    saveDirty = false;
+    needsMediaCompaction = false;
     try {
       localStorage.setItem(META_KEY, JSON.stringify({ savedAt: Date.now(), version: db.data.version }));
     } catch {
     }
+    const fullData = db.data;
+    const used = /* @__PURE__ */ new Set();
+    const stripped = extractMedia(fullData, used);
+    const payload = JSON.stringify(stripped);
+    const mediaEntries = [];
+    for (const id of used) {
+      if (!persistedMedia.has(id)) mediaEntries.push([IDB_MEDIA_PREFIX + id, mediaById.get(id)]);
+    }
     pendingSave = pendingSave.then(async () => {
       try {
-        await idbSet(IDB_DATA, json);
+        await idbSetMany([...mediaEntries, [IDB_DATA, payload]]);
+        for (const id of used) persistedMedia.add(id);
+        try {
+          localStorage.removeItem(KEY);
+          localStorage.removeItem(OLD_KEY);
+        } catch {
+        }
       } catch (e) {
         try {
-          localStorage.setItem(KEY, json);
-          localStorage.setItem(META_KEY, JSON.stringify({ savedAt: Date.now(), version: db.data.version }));
+          localStorage.setItem(KEY, JSON.stringify(fullData));
+          localStorage.setItem(META_KEY, JSON.stringify({ savedAt: Date.now(), version: fullData.version }));
         } catch (e2) {
           console.warn("\u4FDD\u5B58\u5931\u8D25", e2);
         }
@@ -1258,6 +1374,7 @@
   }
   function save(immediate = false) {
     if (!db.data) return Promise.resolve();
+    saveDirty = true;
     clearTimeout(saveTimer);
     if (immediate) return writeSnapshot();
     saveTimer = setTimeout(() => {
@@ -1267,6 +1384,11 @@
   }
   function flushSave() {
     clearTimeout(saveTimer);
+    if (!saveDirty) return pendingSave;
+    return writeSnapshot();
+  }
+  function compactMediaStorage() {
+    if (!db.data || !needsMediaCompaction) return Promise.resolve();
     return writeSnapshot();
   }
   function roleById(id) {
@@ -1685,13 +1807,22 @@
     syncActiveModelKey("tools");
     save(true);
   }
-  function clearAllData() {
+  async function clearAllData() {
     db.data = seedData();
-    save(true);
     localStorage.removeItem(SECRET_KEY);
+    pendingSave = pendingSave.then(async () => {
+      try {
+        await idbClear();
+      } catch {
+      }
+      mediaById.clear();
+      mediaIdByData.clear();
+      persistedMedia.clear();
+    });
+    await writeSnapshot();
   }
   function storageUsed() {
-    return storedBytes;
+    return measureSize(db.data);
   }
 
   // clip-pwa-2.1/js/router.js
@@ -3615,7 +3746,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         danger: true
       });
       if (!ok) return;
-      clearAllData();
+      await clearAllData();
       await flushSave();
       close();
       toast("\u5DF2\u6E05\u9664\u6570\u636E\uFF0C\u6B63\u5728\u91CD\u65B0\u5F00\u59CB\u2026", { ic: "check" });
@@ -3744,7 +3875,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     return pickImages({ max: 1, multiple: false }).then((a) => a[0] || "");
   }
   function renderImages(images = [], cls = "") {
-    return images.filter(Boolean).map((src) => `<button class="v2-thumb ${cls}" data-full-image="${esc(src)}"><img src="${esc(src)}" alt="\u56FE\u7247"></button>`).join("");
+    return images.filter(Boolean).map((src) => `<button class="v2-thumb ${cls}" data-full-image><img src="${esc(src)}" alt="\u56FE\u7247" loading="lazy" decoding="async"></button>`).join("");
   }
   function collect({ type, item, roleId, author, text, title, sourceAt }) {
     if (!item) return;
@@ -3880,9 +4011,9 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       const quoteHtml = renderQuoteBlock(m);
       let inner = "";
       if (m.kind === "image") {
-        inner = `${quoteHtml}<div class="v2-image-message">${m.image ? `<button class="v2-image-bubble" data-full-image="${esc(m.image)}" data-full-name="${esc(m.text || "\u7167\u7247")}"><img src="${esc(m.image)}" alt="\u7167\u7247"></button>` : `<div class="v2-image-ph">\u7167\u7247</div>`}${m.text && m.text !== "\u7167\u7247" ? `<div class="v2-image-caption">${esc(m.text)}</div>` : ""}</div>`;
+        inner = `${quoteHtml}<div class="v2-image-message">${m.image ? `<button class="v2-image-bubble" data-full-image data-full-name="${esc(m.text || "\u7167\u7247")}"><img src="${esc(m.image)}" alt="\u7167\u7247" loading="lazy" decoding="async"></button>` : `<div class="v2-image-ph">\u7167\u7247</div>`}${m.text && m.text !== "\u7167\u7247" ? `<div class="v2-image-caption">${esc(m.text)}</div>` : ""}</div>`;
       } else if (m.kind === "sticker") {
-        inner = `${quoteHtml}${m.image ? `<button class="v2-sticker-bubble" data-full-image="${esc(m.image)}" data-full-name="${esc(m.text || "\u8868\u60C5\u5305")}"><img src="${esc(m.image)}" alt="${esc(m.text || "\u8868\u60C5\u5305")}"></button>` : `<span>${esc(m.text || "\u8868\u60C5\u5305")}</span>`}`;
+        inner = `${quoteHtml}${m.image ? `<button class="v2-sticker-bubble" data-full-image data-full-name="${esc(m.text || "\u8868\u60C5\u5305")}"><img src="${esc(m.image)}" alt="${esc(m.text || "\u8868\u60C5\u5305")}" loading="lazy" decoding="async"></button>` : `<span>${esc(m.text || "\u8868\u60C5\u5305")}</span>`}`;
       } else if (m.kind === "emoji") {
         inner = `${quoteHtml}<div class="v2-emoji-bubble">${esc(m.text)}</div>`;
       } else if (m.kind === "favorite") {
@@ -3903,10 +4034,27 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     let renderCount = RENDER_STEP;
     let renderRoleId = null;
     let lastMessageFp = "";
+    let lastRenderedDay = "";
     function messageFingerprint() {
       const list = db.data.messages;
-      const last = list[list.length - 1];
-      return `${list.length}:${last ? last.id : ""}`;
+      let count = 0;
+      let lastId = "";
+      let lastAt = -Infinity;
+      for (let i = 0; i < list.length; i++) {
+        const m = list[i];
+        if (m.roleId !== role.id) continue;
+        count++;
+        if (Number(m.at) >= lastAt) {
+          lastAt = Number(m.at);
+          lastId = m.id;
+        }
+      }
+      return `${count}:${lastId}`;
+    }
+    function daySeparatorHtml(at) {
+      const day = ymd(new Date(at));
+      const label = day === ymd(/* @__PURE__ */ new Date()) ? "\u4ECA\u5929" : day === ymd(addDays(/* @__PURE__ */ new Date(), -1)) ? "\u6628\u5929" : fmtDateCN(day);
+      return `<div class="v2-day-sep"><span>${esc(label)} ${esc(hm(new Date(at)))}</span></div>`;
     }
     function renderList({ keepScroll = false } = {}) {
       if (renderRoleId !== role.id) {
@@ -3926,8 +4074,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         const day = ymd(new Date(m.at));
         if (day !== lastDay) {
           lastDay = day;
-          const label = day === ymd(/* @__PURE__ */ new Date()) ? "\u4ECA\u5929" : day === ymd(addDays(/* @__PURE__ */ new Date(), -1)) ? "\u6628\u5929" : fmtDateCN(day);
-          html += `<div class="v2-day-sep"><span>${esc(label)} ${esc(hm(new Date(m.at)))}</span></div>`;
+          html += daySeparatorHtml(m.at);
         }
         html += renderBubble(m);
       });
@@ -3940,7 +4087,25 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       }
       body.innerHTML = html;
       if (keepScroll) body.scrollTop = top;
+      lastRenderedDay = lastDay;
       lastMessageFp = messageFingerprint();
+    }
+    function appendMessage(m) {
+      if (!m || m.roleId !== role.id) return false;
+      if (body.querySelector(`[data-mid="${CSS.escape(String(m.id))}"]`)) return false;
+      const empty = body.querySelector(".empty");
+      if (empty) empty.remove();
+      const day = ymd(new Date(m.at));
+      let html = "";
+      if (day !== lastRenderedDay) {
+        html += daySeparatorHtml(m.at);
+        lastRenderedDay = day;
+      }
+      html += renderBubble(m);
+      body.insertAdjacentHTML("beforeend", html);
+      renderCount += 1;
+      lastMessageFp = messageFingerprint();
+      return true;
     }
     let loadingEarlier = false;
     function loadEarlier() {
@@ -4025,7 +4190,6 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       sendMessage({ roleId: role.id, text, quoteId: quote?.id || null });
       setQuote(null);
       refreshSend();
-      renderList();
       scrollBottom(true);
     }
     sendBtn.addEventListener("click", doSend);
@@ -4082,7 +4246,6 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             setQuote(null);
             sendMessage({ roleId: role.id, text, quoteId: q?.id || null });
             api.close(() => {
-              renderList();
               scrollBottom(true);
             });
           };
@@ -4127,14 +4290,14 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             if (tab === "\u6700\u8FD1") {
               grid.className = "v2-panel-grid recent";
               grid.innerHTML = items.map((c) => {
-                if (c.cat === "sticker") return `<button class="v2-recent-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || "")}" alt="${esc(c.text || "")}"><small>\u8868\u60C5\u5305</small></button>`;
+                if (c.cat === "sticker") return `<button class="v2-recent-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || "")}" alt="${esc(c.text || "")}" loading="lazy" decoding="async"><small>\u8868\u60C5\u5305</small></button>`;
                 if (c.cat === "poke") return `<button class="v2-recent-cell action" data-card="${esc(c.id)}"><span>${esc(c.label || POKE_LABELS[c.text] || String(c.text || "").replace(/\{target\}/g, role.name))}</span><small>\u52A8\u4F5C\u8BCD</small></button>`;
                 return `<button class="v2-recent-cell emoji" data-card="${esc(c.id)}"><span>${esc(c.text || "")}</span><small>Emoji</small></button>`;
               }).join("");
             } else {
               grid.className = "v2-panel-grid" + (tab === "\u52A8\u4F5C\u8BCD" ? " actions" : tab === "\u8868\u60C5\u5305" ? " stickers" : tab === "Emoji" ? " emojis" : "");
               grid.innerHTML = items.map((c) => {
-                if (tab === "\u8868\u60C5\u5305" || c.cat === "sticker") return `<button class="v2-sticker-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || "")}" alt="${esc(c.text || "")}"><span>${esc(c.text || "")}</span></button>`;
+                if (tab === "\u8868\u60C5\u5305" || c.cat === "sticker") return `<button class="v2-sticker-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || "")}" alt="${esc(c.text || "")}" loading="lazy" decoding="async"><span>${esc(c.text || "")}</span></button>`;
                 if (tab === "\u52A8\u4F5C\u8BCD" || c.cat === "poke") return `<button class="v2-action-cell" data-card="${esc(c.id)}">${esc(c.label || POKE_LABELS[c.text] || String(c.text || "").replace(/\{target\}/g, role.name))}</button>`;
                 return `<button class="v2-emoji-cell" data-card="${esc(c.id)}">${esc(c.text || "")}</button>`;
               }).join("");
@@ -4154,7 +4317,6 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             else if (c.cat === "sticker") sendSticker(c.image, c.text, role.id);
             else if (c.cat === "emoji") sendEmoji(c.text, role.id);
             a.close(() => {
-              renderList();
               scrollBottom(true);
             });
           });
@@ -4192,7 +4354,6 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
               meta: { collection: { id: c.id, type: c.type, title: c.title, author: c.author, text: c.text } }
             });
             a.close(() => {
-              renderList();
               scrollBottom(true);
             });
           };
@@ -4218,7 +4379,6 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             if (!image) return;
             a.close(() => {
               sendMessage({ roleId: role.id, kind: "image", text: "\u7167\u7247", image });
-              renderList();
               scrollBottom(true);
             });
           });
@@ -4233,7 +4393,6 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     root.querySelectorAll("[data-tool]").forEach((b) => b.addEventListener("click", () => {
       if (b.dataset.tool === "poke") {
         pushPoke(role.id);
-        renderList();
         scrollBottom(true);
         return;
       }
@@ -4298,7 +4457,10 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         return;
       }
       const im = e.target.closest("[data-full-image]");
-      if (im && im.dataset.fullImage) openImageViewer({ src: im.dataset.fullImage, name: im.dataset.fullName || "" });
+      if (im) {
+        const src = im.dataset.fullImage || im.querySelector("img")?.src || "";
+        if (src) openImageViewer({ src, name: im.dataset.fullName || "" });
+      }
     });
     root.querySelector("#btnMenu").addEventListener("click", openDrawer);
     root.querySelector("#btnCall").addEventListener("click", () => go("/call"));
@@ -4316,14 +4478,14 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     offs.push(bus.on("msg:new", (m) => {
       if (m.roleId !== role.id) return;
       const stick = atBottom() || m.from === "me";
-      renderList({ keepScroll: !stick });
+      appendMessage(m);
       if (stick) scrollBottom(true);
     }));
     offs.push(bus.on("msg:update", (m) => {
       if (m.roleId !== role.id) return;
-      const stick = atBottom();
-      renderList({ keepScroll: !stick });
-      if (stick) scrollBottom();
+      const group = body.querySelector(`[data-mid="${CSS.escape(String(m.id))}"]`);
+      const timeNode = group && group.querySelector(".v2-msg-time");
+      if (timeNode) timeNode.innerHTML = `${esc(msgTimeLabel(m.at))}${statusHtml(m)}`;
     }));
     offs.push(bus.on("typing", (d) => {
       if (d.roleId !== role.id) return;
@@ -4392,7 +4554,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     </div>
     ${list.length ? `<div class="v2-send-fav-foot"><button class="btn green block" id="sendFav">${icon("send")}\u53D1\u9001\u5230\u5F53\u524D\u804A\u5929</button></div>` : ""}
   </div>`;
-    root.querySelector("#btnBack").onclick = () => go("/home");
+    root.querySelector("#btnBack").onclick = () => back("/home");
     root.querySelectorAll("[data-pick]").forEach((b) => b.onclick = () => {
       selected = b.dataset.pick;
       root.querySelectorAll("[data-pick]").forEach((x) => x.classList.toggle("on", x === b));
@@ -4407,7 +4569,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         text: c.text || c.title || "",
         meta: { collection: { id: c.id, type: c.type, title: c.title, author: c.author, text: c.text } }
       });
-      go("/home");
+      back("/home");
     };
     return () => {
     };
@@ -4445,7 +4607,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
   function renderImagesBlock(images = []) {
     const list = (images || []).filter(Boolean);
     if (!list.length) return "";
-    return `<div class="v2-note-images">${list.map((src) => `<button class="v2-note-img" data-full-image="${esc(src)}"><img src="${esc(src)}" alt="\u7559\u8A00\u56FE\u7247"></button>`).join("")}</div>`;
+    return `<div class="v2-note-images">${list.map((src) => `<button class="v2-note-img" data-full-image><img src="${esc(src)}" alt="\u7559\u8A00\u56FE\u7247" loading="lazy" decoding="async"></button>`).join("")}</div>`;
   }
   function noteCard(n, keyword = "") {
     const person = authorOf(n);
@@ -4638,7 +4800,10 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           };
         }
       });
-      api.body.querySelectorAll("[data-full-image]").forEach((b) => b.onclick = () => openImageViewer({ src: b.dataset.fullImage, name: "\u7559\u8A00\u56FE\u7247" }));
+      api.body.querySelectorAll("[data-full-image]").forEach((b) => b.onclick = () => {
+        const src = b.dataset.fullImage || b.querySelector("img")?.src || "";
+        if (src) openImageViewer({ src, name: "\u7559\u8A00\u56FE\u7247" });
+      });
     }
     function bind() {
       root.querySelector("#btnBack").onclick = () => back("/home");
@@ -4653,8 +4818,11 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       list.addEventListener("click", (e) => {
         const im = e.target.closest("[data-full-image]");
         if (im) {
-          e.stopPropagation();
-          openImageViewer({ src: im.dataset.fullImage, name: "\u7559\u8A00\u56FE\u7247" });
+          const src = im.dataset.fullImage || im.querySelector("img")?.src || "";
+          if (src) {
+            e.stopPropagation();
+            openImageViewer({ src, name: "\u7559\u8A00\u56FE\u7247" });
+          }
           return;
         }
         const note = e.target.closest("[data-note]");
@@ -4705,8 +4873,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         return `<section class="v2-search-day"><div class="v2-search-date"><span>${label}</span></div>${groups[day].sort((a, b) => b.at - a.at).map((n) => noteCard(n, kw)).join("")}</section>`;
       }).join("")}`;
     };
-    root.querySelector("#btnBack").onclick = () => go("/board");
-    root.querySelector("#searchCancel").onclick = () => go("/board");
+    root.querySelector("#btnBack").onclick = () => back("/board");
+    root.querySelector("#searchCancel").onclick = () => back("/board");
     input.addEventListener("input", (e) => {
       keyword = e.target.value;
       draw();
@@ -4714,8 +4882,11 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     body.addEventListener("click", (e) => {
       const im = e.target.closest("[data-full-image]");
       if (im) {
-        e.stopPropagation();
-        openImageViewer({ src: im.dataset.fullImage, name: "\u7559\u8A00\u56FE\u7247" });
+        const src = im.dataset.fullImage || im.querySelector("img")?.src || "";
+        if (src) {
+          e.stopPropagation();
+          openImageViewer({ src, name: "\u7559\u8A00\u56FE\u7247" });
+        }
         return;
       }
       const note = e.target.closest("[data-note]");
@@ -4829,7 +5000,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       drawImages();
       saveDraft();
     });
-    root.querySelector("#btnBack").onclick = () => go("/board", { replace: true });
+    root.querySelector("#btnBack").onclick = () => back("/board");
     dateInput.onchange = (e) => {
       date = e.target.value;
       syncPickerText();
@@ -4858,12 +5029,12 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         existing.at = new Date(Y, M - 1, D, hh, mm).getTime();
         save();
         toast("\u7559\u8A00\u5DF2\u4FDD\u5B58", { ic: "check" });
-        go("/board", { replace: true });
+        back("/board");
       } else {
         addBoardEntry({ roleId: role.id, author: "me", text: textValue, images, date, time, source: "user" });
         setBoardDraft(role.id, null);
         toast("\u5DF2\u5199\u5165\u7559\u8A00", { ic: "check" });
-        go("/board", { replace: true });
+        back("/board");
       }
     };
     root.querySelector("#btnSubmit").onclick = submit;
@@ -4903,7 +5074,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     const note = getBoardEntry(ctx.params.id);
     if (!note) {
       toast("\u8FD9\u6761\u7559\u8A00\u4E0D\u89C1\u4E86", { ic: "info" });
-      go("/board", { replace: true });
+      back("/board");
       return () => {
       };
     }
@@ -5073,7 +5244,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       });
       toast("\u5DF2\u5BC4\u51FA", { ic: "check" });
       composeDraft = null;
-      go("/letter/" + l.id);
+      go("/letter/" + l.id, { replace: true });
     };
     root.querySelectorAll("[data-tool]").forEach((b) => b.onclick = async () => {
       if (b.dataset.tool === "emoji") {
@@ -5121,7 +5292,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
               }
               grid.className = "v2-emoji-picker" + (name === "\u52A8\u4F5C\u8BCD" ? " actions" : "");
               grid.innerHTML = items.map((c) => {
-                if (c.cat === "sticker") return `<button class="v2-letter-emoji-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || "")}" alt="${esc(c.text || "")}"></button>`;
+                if (c.cat === "sticker") return `<button class="v2-letter-emoji-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || "")}" alt="${esc(c.text || "")}" loading="lazy" decoding="async"></button>`;
                 if (c.cat === "poke") {
                   const label = c.label || String(c.text || "").replace(/\{target\}/g, role.name);
                   return `<button class="v2-letter-emoji-cell text" data-card="${esc(c.id)}">${esc(label)}</button>`;
@@ -5223,7 +5394,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       const addBtn = `<button class="v2-photo-tile v2-photo-add" id="photoAdd" ${selected.length >= max ? "disabled" : ""}>${icon("plus")}<span>\u4ECE\u8BBE\u5907\u9009\u62E9</span></button>`;
       grid.innerHTML = addBtn + list().map((src) => {
         const idx = selected.indexOf(src);
-        return `<button class="v2-photo-tile ${idx >= 0 ? "on" : ""}" data-photo="${esc(src)}"><img src="${esc(src)}" alt="\u7167\u7247">${idx >= 0 ? `<i>${idx + 1}</i>` : ""}</button>`;
+        return `<button class="v2-photo-tile ${idx >= 0 ? "on" : ""}" data-photo="${esc(src)}"><img src="${esc(src)}" alt="\u7167\u7247" loading="lazy" decoding="async">${idx >= 0 ? `<i>${idx + 1}</i>` : ""}</button>`;
       }).join("");
       const addTile = grid.querySelector("#photoAdd");
       if (addTile) addTile.onclick = async () => {
@@ -5250,9 +5421,9 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     const commit = () => {
       if (!composeDraft) return;
       composeDraft.images = selected.slice();
-      go("/compose" + (composeDraft.replyToId ? "?replyTo=" + encodeURIComponent(composeDraft.replyToId) : ""));
+      back("/compose" + (composeDraft.replyToId ? "?replyTo=" + encodeURIComponent(composeDraft.replyToId) : ""));
     };
-    root.querySelector("#photoBack").onclick = () => go("/compose" + (draft.replyToId ? "?replyTo=" + encodeURIComponent(draft.replyToId) : ""));
+    root.querySelector("#photoBack").onclick = () => back("/compose" + (draft.replyToId ? "?replyTo=" + encodeURIComponent(draft.replyToId) : ""));
     root.querySelector("#photoDone").onclick = commit;
     root.querySelector("#photoAddDone").onclick = commit;
     draw();
@@ -5263,7 +5434,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     const letter = getLetter(ctx.params.id);
     if (!letter) {
       root.innerHTML = `<div class="page">${emptyState({ ic: "mail", title: "\u8FD9\u5C01\u4FE1\u4E0D\u89C1\u4E86", text: "\u53EF\u80FD\u5DF2\u7ECF\u88AB\u5220\u9664\u3002", action: '<button class="btn primary" id="b">\u56DE\u4FE1\u5C01</button>' })}</div>`;
-      root.querySelector("#b").onclick = () => go("/letters", { replace: true });
+      root.querySelector("#b").onclick = () => back("/letters");
       return () => {
       };
     }
@@ -5320,9 +5491,12 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       db.data.letters = db.data.letters.filter((l) => l.id !== letter.id);
       save();
       toast("\u5DF2\u5220\u9664", { ic: "trash" });
-      go("/letters");
+      back("/letters");
     };
-    root.querySelectorAll("[data-full-image]").forEach((b) => b.onclick = () => openImageViewer({ src: b.dataset.fullImage, name: "\u4FE1\u4EF6\u56FE\u7247" }));
+    root.querySelectorAll("[data-full-image]").forEach((b) => b.onclick = () => {
+      const src = b.dataset.fullImage || b.querySelector("img")?.src || "";
+      if (src) openImageViewer({ src, name: "\u4FE1\u4EF6\u56FE\u7247" });
+    });
     return () => {
     };
   }
@@ -5468,7 +5642,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     root.querySelector("#btnBack").onclick = () => {
       profileDraft = null;
       profileDraftIsMe = null;
-      go(isMe ? "/profile/me" : "/profile/ta");
+      back(isMe ? "/profile/me" : "/profile/ta");
     };
     root.querySelector("#editName").addEventListener("input", (e) => {
       draft.name = e.target.value;
@@ -5497,7 +5671,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       profileDraft = null;
       profileDraftIsMe = null;
       toast("\u5DF2\u4FDD\u5B58", { ic: "check" });
-      go(isMe ? "/profile/me" : "/profile/ta", { replace: true });
+      back(isMe ? "/profile/me" : "/profile/ta");
     };
     drawNicks();
     return () => {
@@ -5570,7 +5744,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     </div>
   </div>`;
     draw();
-    root.querySelector("#btnBack").onclick = () => go(fromEdit ? isMe ? "/profile/me/edit" : "/profile/ta/edit" : isMe ? "/profile/me" : "/profile/ta");
+    root.querySelector("#btnBack").onclick = () => back(fromEdit ? isMe ? "/profile/me/edit" : "/profile/ta/edit" : isMe ? "/profile/me" : "/profile/ta");
     root.querySelector("#addNameRow").onclick = openAdd;
     root.querySelector("#addNameBottom").onclick = openAdd;
     return () => {
@@ -5633,7 +5807,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     const c = getCollection(ctx.params.id);
     if (!c) {
       root.innerHTML = `<div class="page">${emptyState({ ic: "bookmark", title: "\u8FD9\u6761\u6536\u85CF\u4E0D\u89C1\u4E86", text: "\u53EF\u80FD\u5DF2\u7ECF\u88AB\u5220\u9664\u3002", action: '<button class="btn primary" id="b">\u56DE\u6536\u85CF</button>' })}</div>`;
-      root.querySelector("#b").onclick = () => go("/collections", { replace: true });
+      root.querySelector("#b").onclick = () => back("/collections");
       return () => {
       };
     }
@@ -5694,7 +5868,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       if (!await confirmDialog({ title: "\u53D6\u6D88\u6536\u85CF\uFF1F", text: "\u53EA\u4F1A\u79FB\u9664\u6536\u85CF\u8BB0\u5F55\uFF0C\u4E0D\u4F1A\u5220\u9664\u539F\u5185\u5BB9\u3002", ok: "\u53D6\u6D88\u6536\u85CF", danger: true })) return;
       removeCollection(c.id);
       toast("\u5DF2\u53D6\u6D88\u6536\u85CF", { ic: "bookmark" });
-      go("/collections");
+      back("/collections");
     };
     return () => {
     };
@@ -6156,7 +6330,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           });
         }
       } else if (cat === "sticker") {
-        list.innerHTML = `<div class="v2-sticker-library">${arr.map((c) => `<button class="v2-library-sticker ${selected.has(c.id) ? "on" : ""}" data-card="${esc(c.id)}">${c.image ? `<img src="${esc(c.image)}" alt="${esc(c.text || "\u8868\u60C5")}">` : `<span class="v2-sticker-ph">${icon("image")}</span>`}${c.text ? `<b>${esc(c.text)}</b>` : ""}<span>${esc(groupName(c.groupId) || cardTag(c))}</span></button>`).join("")}</div>`;
+        list.innerHTML = `<div class="v2-sticker-library">${arr.map((c) => `<button class="v2-library-sticker ${selected.has(c.id) ? "on" : ""}" data-card="${esc(c.id)}">${c.image ? `<img src="${esc(c.image)}" alt="${esc(c.text || "\u8868\u60C5")}" loading="lazy" decoding="async">` : `<span class="v2-sticker-ph">${icon("image")}</span>`}${c.text ? `<b>${esc(c.text)}</b>` : ""}<span>${esc(groupName(c.groupId) || cardTag(c))}</span></button>`).join("")}</div>`;
       } else if (cat === "emoji") {
         list.innerHTML = `<div class="v2-emoji-library">${arr.map((c) => `<button class="v2-library-emoji ${selected.has(c.id) ? "on" : ""}" data-card="${esc(c.id)}"><span>${esc(c.text || "")}</span><small>${esc(EMOJI_LABELS[c.text] || cardTag(c))}</small></button>`).join("")}</div>`;
       } else {
@@ -6769,7 +6943,16 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         };
       }
       root.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => {
-        mode = b.dataset.mode;
+        const next = b.dataset.mode;
+        if (next === "history" && !ctx.path.endsWith("/history")) {
+          go("/cards/auto/history");
+          return;
+        }
+        if (next !== "history" && ctx.path.endsWith("/history")) {
+          go("/cards/auto?tab=" + next);
+          return;
+        }
+        mode = next;
         error = "";
         result = [];
         resultAt = 0;
@@ -6939,7 +7122,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       </header>
       <div class="page-body pad">${emptyState({ ic: "archive", title: "\u8BB0\u5F55\u4E0D\u89C1\u4E86", text: "\u8FD9\u4E2A\u751F\u6210\u6279\u6B21\u53EF\u80FD\u5DF2\u7ECF\u88AB\u5220\u9664\u3002" })}</div>
     </div>`;
-      root.querySelector("#btnBack").onclick = () => go("/cards/auto/history");
+      root.querySelector("#btnBack").onclick = () => back("/cards/auto/history");
       return () => {
       };
     }
@@ -6967,13 +7150,13 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       </div>`).join("") : '<div class="v2-empty-line">\u8FD9\u4E2A\u6279\u6B21\u6CA1\u6709\u4FDD\u5B58\u5B57\u5361\u660E\u7EC6\u3002</div>'}</div>
     </div>
   </div>`;
-    root.querySelector("#btnBack").onclick = () => go(`/cards/auto/history?day=${day}`);
+    root.querySelector("#btnBack").onclick = () => back(`/cards/auto/history?day=${day}`);
     root.querySelector("#histDetailDelete").onclick = async () => {
       if (!await confirmDialog({ title: "\u5220\u9664\u8FD9\u4E2A\u6279\u6B21\u8BB0\u5F55\uFF1F", text: "\u53EA\u5220\u9664\u751F\u6210\u8BB0\u5F55\uFF0C\u5DF2\u7ECF\u586B\u5165\u7684\u5B57\u5361\u4E0D\u4F1A\u5220\u9664\u3002", ok: "\u5220\u9664", danger: true })) return;
       db.data.ai.autoHistory = db.data.ai.autoHistory.filter((x) => x.id !== h.id);
       save();
       toast("\u5DF2\u5220\u9664\u751F\u6210\u8BB0\u5F55", { ic: "trash" });
-      go(`/cards/auto/history?day=${day}`, { replace: true });
+      back(`/cards/auto/history?day=${day}`);
     };
     return () => {
     };
@@ -6993,7 +7176,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     async function runBatch() {
       try {
         const out = await rewriteCards({ groupName: groupLabel(groupId), cards: cardsOf(groupId), prompt });
-        result = out.items.map((it) => ({ ...it, selected: it.text !== it.original, selected: it.text !== it.original }));
+        result = out.items.map((it) => ({ ...it, selected: it.text !== it.original }));
         batchShowAll = false;
         loading = false;
         stage = "result";
@@ -7032,7 +7215,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           return;
         }
         if (stage === "done") {
-          go("/cards");
+          back("/cards");
           return;
         }
         back("/cards");
@@ -7153,7 +7336,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-batch-done-note">${icon("check")}<div><b>\u5206\u7EC4\u4E0E\u6392\u5E8F\u5747\u672A\u6539\u53D8</b><p>\u672C\u6B21\u4EC5\u66FF\u6362\u5B57\u5361\u6B63\u6587\uFF0C\u4ECD\u53EF\u5728\u300C${esc(done.groupName)}\u300D\u4E2D\u67E5\u770B\u3002</p></div></div>
       </div>
       <button class="btn primary block" id="batchDoneBack" style="margin-top:auto;flex:none">${icon("folder")}\u8FD4\u56DE\u300C${esc(done.groupName)}\u300D</button>`;
-        box.querySelector("#batchDoneBack").onclick = () => go("/cards");
+        box.querySelector("#batchDoneBack").onclick = () => back("/cards");
         return;
       }
       const changed = result.filter((r) => r.text !== r.original);
@@ -7691,7 +7874,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           save();
         }
         toast("\u6A21\u578B\u8BBE\u7F6E\u5DF2\u4FDD\u5B58", { ic: "check" });
-        go(routes2.list, { replace: true });
+        back(routes2.list);
       };
     };
     draw();
@@ -7829,7 +8012,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     const f = (db.data.ai.failures || []).find((x) => x.id === ctx.params.id);
     if (!f) {
       root.innerHTML = `<div class="page">${emptyState({ ic: "alert", title: "\u8BB0\u5F55\u4E0D\u89C1\u4E86", text: "\u53EF\u80FD\u5DF2\u7ECF\u88AB\u6E05\u7406\u3002", action: '<button class="btn primary" id="b">\u56DE\u5931\u8D25\u8BB0\u5F55</button>' })}</div>`;
-      root.querySelector("#b").onclick = () => go("/ai-agent/failures", { replace: true });
+      root.querySelector("#b").onclick = () => back("/ai-agent/failures");
       return () => {
       };
     }
@@ -7961,7 +8144,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       cfg.personaPrompt = ta.value.trim();
       save();
       toast("\u4EBA\u8BBE\u5DF2\u4FDD\u5B58", { ic: "check" });
-      go("/ai-agent/persona");
+      back("/ai-agent/persona");
     };
     return () => {
     };
@@ -8001,6 +8184,18 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       root.querySelectorAll("[data-temp]").forEach((b) => b.classList.toggle("on", Math.abs(v - Number(b.dataset.temp)) < 0.01));
     };
     range.addEventListener("input", sync);
+    range.addEventListener("click", (e) => {
+      const rect = range.getBoundingClientRect();
+      if (!rect.width) return;
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const min = Number(range.min), max = Number(range.max), step = Number(range.step) || 0.01;
+      const current2 = Number(range.value);
+      if (Math.abs(ratio - (current2 - min) / (max - min)) * rect.width < 14) return;
+      let v = min + ratio * (max - min);
+      v = Math.min(max, Math.max(min, Math.round((v - min) / step) * step + min));
+      range.value = String(v);
+      range.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     root.querySelectorAll("[data-temp]").forEach((b) => b.onclick = () => {
       range.value = b.dataset.temp;
       sync();
@@ -8009,7 +8204,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       cfg.temperature = Number(range.value);
       save();
       toast("\u6E29\u5EA6\u5DF2\u4FDD\u5B58", { ic: "check" });
-      go("/ai-agent/persona");
+      back("/ai-agent/persona");
     };
     return () => {
     };
@@ -8316,6 +8511,26 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         saveRange("max");
         save();
       });
+      const wrap = r1.closest(".v2-range");
+      if (wrap) {
+        wrap.addEventListener("click", (e) => {
+          if (e.target.closest('input[type="range"]')) return;
+          const rect = wrap.getBoundingClientRect();
+          if (!rect.width) return;
+          const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+          const min = Number(r1.min), max = Number(r1.max), step = Number(r1.step) || 1;
+          let v = min + ratio * (max - min);
+          v = Math.min(max, Math.max(min, Math.round((v - min) / step) * step + min));
+          const a = Number(r1.value), b = Number(r2.value);
+          if (Math.abs(v - a) <= Math.abs(v - b)) {
+            r1.value = String(Math.min(v, b));
+            r1.dispatchEvent(new Event("input", { bubbles: true }));
+          } else {
+            r2.value = String(Math.max(v, a));
+            r2.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        });
+      }
       paint();
     }
     function editPlan(index) {
@@ -8480,7 +8695,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <button class="btn primary block" id="chooseImport">${icon("upload")}\u9009\u62E9\u5907\u4EFD\u6587\u4EF6</button>
       </div>
     </div>`;
-      root.querySelector("#btnBack").onclick = () => go("/settings/data");
+      root.querySelector("#btnBack").onclick = () => back("/settings/data");
       root.querySelector("#chooseImport").onclick = beginLocalImport;
       return () => {
       };
@@ -8521,7 +8736,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <button class="btn primary block" id="checkImport" style="margin-top:auto;flex:none">${icon("upload")}\u68C0\u67E5\u5E76\u7EE7\u7EED</button>
       </div>
     </div>`;
-      root.querySelector("#btnBack").onclick = () => go("/settings/data");
+      root.querySelector("#btnBack").onclick = () => back("/settings/data");
       root.querySelectorAll("[data-import-mode]").forEach((b) => b.onclick = () => {
         mode = b.dataset.importMode;
         draw();
@@ -8590,7 +8805,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <button class="btn green block v2-persona-save" id="doExport">${icon("download")}\u751F\u6210\u672C\u5730\u5907\u4EFD\u5305</button>
       </div>
     </div>`;
-      root.querySelector("#btnBack").onclick = () => go("/settings/data");
+      root.querySelector("#btnBack").onclick = () => back("/settings/data");
       root.querySelectorAll("[data-scope]").forEach((b) => b.onclick = () => {
         const k = b.dataset.scope;
         if (scopes.includes(k)) scopes = scopes.filter((x) => x !== k);
@@ -8675,7 +8890,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       <button class="btn green block v2-persona-save" id="saveWebdav">${icon("check")}\u4FDD\u5B58 WebDAV \u8BBE\u7F6E</button>
     </div>
   </div>`;
-    root.querySelector("#btnBack").onclick = () => go("/settings/data");
+    root.querySelector("#btnBack").onclick = () => back("/settings/data");
     root.querySelector("#togglePass").onclick = () => {
       const inp = root.querySelector("#wPass");
       inp.type = inp.type === "password" ? "text" : "password";
@@ -8742,7 +8957,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       if (newPass) setWebdavPass(newPass);
       save();
       toast("WebDAV \u8BBE\u7F6E\u5DF2\u4FDD\u5B58", { ic: "check" });
-      go("/settings/data", { replace: true });
+      back("/settings/data");
     };
     return () => {
     };
@@ -8770,7 +8985,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <button class="btn primary block" id="recordsBackup" style="margin-top:auto;flex:none" ${busy ? "disabled" : ""}>${icon("cloud")}${busy ? "\u6B63\u5728\u5907\u4EFD\u2026" : "\u7ACB\u5373\u5907\u4EFD\u5230 WebDAV"}</button>
       </div>
     </div>`;
-      root.querySelector("#btnBack").onclick = () => go("/settings/data");
+      root.querySelector("#btnBack").onclick = () => back("/settings/data");
       root.querySelector("#recordsBackup").onclick = async () => {
         if (busy) return;
         busy = true;
@@ -8825,7 +9040,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <button class="btn green block v2-persona-save" id="saveReminder">${icon("check")}\u4FDD\u5B58\u5907\u4EFD\u63D0\u9192</button>
       </div>
     </div>`;
-      root.querySelector("#btnBack").onclick = () => go("/settings/data");
+      root.querySelector("#btnBack").onclick = () => back("/settings/data");
       root.querySelector("#remOn").onclick = () => {
         on = !on;
         draw();
@@ -8873,7 +9088,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           } catch {
           }
         }
-        go("/settings/data", { replace: true });
+        back("/settings/data");
       };
     };
     draw();
@@ -8998,13 +9213,13 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-call-endlabel">${esc(endLabel)}</div>
       </div>
     </div>`;
-      root.querySelector("#callMin").onclick = () => go("/home");
+      root.querySelector("#callMin").onclick = () => back("/home");
       root.querySelector("#callHang").onclick = () => {
         hangupCall();
       };
       if (["rejected", "missed", "ended", "cancelled"].includes(st.state) && !backTimer) {
         backTimer = setTimeout(() => {
-          if (location.hash.includes("/call")) go("/home", { replace: true });
+          if (location.hash.includes("/call")) back("/home");
         }, 1100);
       }
     }
@@ -9139,6 +9354,15 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         console.warn("reminder", e);
       }
     }, 3200);
+    const compact = () => {
+      try {
+        compactMediaStorage();
+      } catch (e) {
+        console.warn("\u5A92\u4F53\u5B58\u50A8\u6574\u7406", e);
+      }
+    };
+    if ("requestIdleCallback" in window) requestIdleCallback(compact, { timeout: 4e3 });
+    else setTimeout(compact, 1500);
     setInterval(() => {
       try {
         runReminderIfDue();
@@ -9147,6 +9371,17 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     }, 6e4);
   })();
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    let hadController = !!navigator.serviceWorker.controller;
+    let swReloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController) {
+        hadController = true;
+        return;
+      }
+      if (swReloading) return;
+      swReloading = true;
+      location.reload();
+    });
     window.addEventListener("load", () => {
       navigator.serviceWorker.register(new URL("./sw.js", document.baseURI)).then((reg) => {
         reg.addEventListener("updatefound", () => {

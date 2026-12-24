@@ -1,4 +1,4 @@
-import { db, dbReady, save, displayRole } from './store.js';
+import { db, dbReady, save, displayRole, compactMediaStorage } from './store.js';
 import { start, route, go } from '../router.js';
 import { bus } from '../bus.js';
 import { toast } from '../ui.js';
@@ -120,10 +120,21 @@ window.addEventListener('pagehide', () => save(true));
   setTimeout(() => { try { fastForward(0); tick(); } catch {} }, 900);
   setTimeout(() => { try { maybeAutoBackup(); } catch (e) { console.warn('auto backup', e); } }, 2400);
   setTimeout(() => { try { runReminderIfDue(); } catch (e) { console.warn('reminder', e); } }, 3200);
+  const compact = () => { try { compactMediaStorage(); } catch (e) { console.warn('媒体存储整理', e); } };
+  if ('requestIdleCallback' in window) requestIdleCallback(compact, { timeout: 4000 });
+  else setTimeout(compact, 1500);
   setInterval(() => { try { runReminderIfDue(); } catch {} }, 60000);
 })();
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  let hadController = !!navigator.serviceWorker.controller;
+  let swReloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) { hadController = true; return; }
+    if (swReloading) return;
+    swReloading = true;
+    location.reload();
+  });
   window.addEventListener('load', () => {
     navigator.serviceWorker.register(new URL('./sw.js', document.baseURI)).then(reg => {
       reg.addEventListener('updatefound', () => {

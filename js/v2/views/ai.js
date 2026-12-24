@@ -326,7 +326,7 @@ function modelConnectionPage(root, kind, ctx) {
         save();
       }
       toast('模型设置已保存', { ic: 'check' });
-      go(routes.list, { replace: true });
+      back(routes.list);
     };
   };
   draw();
@@ -460,7 +460,7 @@ export function AiFailureView(root, ctx) {
   const f = (db.data.ai.failures || []).find(x => x.id === ctx.params.id);
   if (!f) {
     root.innerHTML = `<div class="page">${emptyState({ ic: 'alert', title: '记录不见了', text: '可能已经被清理。', action: '<button class="btn primary" id="b">回失败记录</button>' })}</div>`;
-    root.querySelector('#b').onclick = () => go('/ai-agent/failures', { replace: true });
+    root.querySelector('#b').onclick = () => back('/ai-agent/failures');
     return () => {};
   }
   root.innerHTML = `<div class="page v2-ai-page">
@@ -586,7 +586,7 @@ export function AiPersonaEditView(root) {
   ta.addEventListener('input', () => { root.querySelector('#personaCount').textContent = `${ta.value.length} / 800`; });
   root.querySelector('#savePersona').onclick = () => {
     cfg.personaPrompt = ta.value.trim();
-    save(); toast('人设已保存', { ic: 'check' }); go('/ai-agent/persona');
+    save(); toast('人设已保存', { ic: 'check' }); back('/ai-agent/persona');
   };
   return () => {};
 }
@@ -626,10 +626,23 @@ export function AiTemperatureView(root) {
     root.querySelectorAll('[data-temp]').forEach(b => b.classList.toggle('on', Math.abs(v - Number(b.dataset.temp)) < 0.01));
   };
   range.addEventListener('input', sync);
+  range.addEventListener('click', e => {
+    const rect = range.getBoundingClientRect();
+    if (!rect.width) return;
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const min = Number(range.min), max = Number(range.max), step = Number(range.step) || 0.01;
+    const current = Number(range.value);
+    // 点在圆块附近时交给浏览器原生拖动；点轨道才按点击位置跳转
+    if (Math.abs(ratio - (current - min) / (max - min)) * rect.width < 14) return;
+    let v = min + ratio * (max - min);
+    v = Math.min(max, Math.max(min, Math.round((v - min) / step) * step + min));
+    range.value = String(v);
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   root.querySelectorAll('[data-temp]').forEach(b => b.onclick = () => { range.value = b.dataset.temp; sync(); });
   root.querySelector('#saveTemp').onclick = () => {
     cfg.temperature = Number(range.value);
-    save(); toast('温度已保存', { ic: 'check' }); go('/ai-agent/persona');
+    save(); toast('温度已保存', { ic: 'check' }); back('/ai-agent/persona');
   };
   return () => {};
 }

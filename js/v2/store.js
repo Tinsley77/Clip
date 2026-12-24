@@ -7,10 +7,18 @@ const SECRET_KEY = 'clip.v20.secrets';
 const IDB_NAME = 'clip-pwa-v2';
 const IDB_STORE = 'kv';
 const IDB_DATA = 'data';
+const IDB_MEDIA_PREFIX = 'media:';
+const MEDIA_REF_PREFIX = 'clip-media:';
+const MEDIA_MIN_LEN = 512;
 let idbPromise = null;
-let storedBytes = 0;
 let saveTimer = null;
 let pendingSave = Promise.resolve();
+let saveDirty = false;
+let embeddedMediaFound = false;
+let needsMediaCompaction = false;
+const mediaById = new Map();
+const mediaIdByData = new Map();
+const persistedMedia = new Set();
 
 function idbOpen() {
   if (!idbPromise) {
@@ -50,8 +58,119 @@ async function idbSet(key, value) {
     tx.objectStore(IDB_STORE).put(value, key);
   });
 }
-function byteLength(text) {
-  try { return new Blob([text]).size; } catch { return text.length * 2; }
+async function idbSetMany(entries) {
+  const idb = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const tx = idb.transaction(IDB_STORE, 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    const store = tx.objectStore(IDB_STORE);
+    for (const [key, value] of entries) store.put(value, key);
+  });
+}
+async function idbReadMedia() {
+  const idb = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const tx = idb.transaction(IDB_STORE, 'readonly');
+    const store = tx.objectStore(IDB_STORE);
+    const range = IDBKeyRange.bound(IDB_MEDIA_PREFIX, IDB_MEDIA_PREFIX + '\uffff');
+    const keysReq = store.getAllKeys(range);
+    const valsReq = store.getAll(range);
+    tx.oncomplete = () => {
+      const keys = keysReq.result || [];
+      const vals = valsReq.result || [];
+      const out = [];
+      for (let i = 0; i < keys.length && i < vals.length; i++) {
+        out.push([String(keys[i]).slice(IDB_MEDIA_PREFIX.length), vals[i]]);
+      }
+      resolve(out);
+    };
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('读取媒体失败'));
+  });
+}
+async function idbClear() {
+  const idb = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const tx = idb.transaction(IDB_STORE, 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('清空 IndexedDB 失败'));
+    tx.objectStore(IDB_STORE).clear();
+  });
+}
+function measureSize(value) {
+  if (value === null || value === undefined) return 0;
+  const type = typeof value;
+  if (type === 'string') return value.length * 2;
+  if (type === 'number') return 8;
+  if (type === 'boolean') return 4;
+  if (Array.isArray(value)) {
+    let bytes = 0;
+    for (let i = 0; i < value.length; i++) bytes += measureSize(value[i]);
+    return bytes;
+  }
+  if (type === 'object') {
+    let bytes = 0;
+    for (const key of Object.keys(value)) bytes += key.length * 2 + measureSize(value[key]);
+    return bytes;
+  }
+  return 0;
+}
+function rememberMedia(id, dataUrl) {
+  mediaById.set(id, dataUrl);
+  mediaIdByData.set(dataUrl, id);
+}
+function mediaIdFor(dataUrl) {
+  let id = mediaIdByData.get(dataUrl);
+  if (!id) {
+    id = uid('md');
+    mediaIdByData.set(dataUrl, id);
+    mediaById.set(id, dataUrl);
+  }
+  return id;
+}
+// 大图片单独存，主数据保存时只写 clip-media:<id> 引用，避免每次操作都复制几十 MB 字符串
+function extractMedia(value, used) {
+  if (typeof value === 'string') {
+    if (value.length >= MEDIA_MIN_LEN && value.startsWith('data:')) {
+      const id = mediaIdFor(value);
+      used.add(id);
+      return MEDIA_REF_PREFIX + id;
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) out[i] = extractMedia(value[i], used);
+    return out;
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value)) out[key] = extractMedia(value[key], used);
+    return out;
+  }
+  return value;
+}
+function hydrateMedia(value) {
+  if (typeof value === 'string') {
+    if (value.startsWith(MEDIA_REF_PREFIX)) {
+      const id = value.slice(MEDIA_REF_PREFIX.length);
+      return mediaById.get(id) ?? value;
+    }
+    if (value.length >= MEDIA_MIN_LEN && value.startsWith('data:')) embeddedMediaFound = true;
+    return value;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) value[i] = hydrateMedia(value[i]);
+    return value;
+  }
+  if (value && typeof value === 'object') {
+    for (const key of Object.keys(value)) value[key] = hydrateMedia(value[key]);
+    return value;
+  }
+  return value;
 }
 export const SCOPES = [
   ['chat', '聊天消息'],
@@ -596,49 +715,63 @@ export const db = { data: null };
 async function initDb() {
   let data = null;
   let fromIdb = false;
+  embeddedMediaFound = false;
   try {
     const raw = await idbGet(IDB_DATA);
-    if (typeof raw === 'string' && raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.version >= 20) { data = normalizeLoaded(parsed); fromIdb = true; }
+    if (raw) {
+      const mediaPairs = await idbReadMedia();
+      for (const [id, value] of mediaPairs) {
+        rememberMedia(id, value);
+        persistedMedia.add(id);
+      }
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const hydrated = hydrateMedia(parsed);
+      if (hydrated && hydrated.version >= 20) { data = normalizeLoaded(hydrated); fromIdb = true; }
     }
   } catch (e) {
     console.warn('读取 IndexedDB 失败，改用 localStorage', e);
   }
   if (!data) {
     data = normalizeLoaded(loadLocalData());
-    try {
-      await idbSet(IDB_DATA, JSON.stringify(data));
-      try { localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY); } catch {}
-    } catch (e) {
-      console.warn('IndexedDB 不可用，继续使用 localStorage', e);
-      try { localStorage.setItem(KEY, JSON.stringify(data)); localStorage.removeItem(OLD_KEY); } catch (e2) {}
-    }
   }
+  needsMediaCompaction = embeddedMediaFound;
   db.data = data;
-  storedBytes = byteLength(JSON.stringify(data));
   try { localStorage.setItem(META_KEY, JSON.stringify({ savedAt: Date.now(), version: data.version, storage: fromIdb ? 'idb' : 'idb-migrated' })); } catch {}
   migrateModelSecrets();
   syncActiveModelKey('chat');
   syncActiveModelKey('tools');
+  if (!fromIdb) {
+    try { await writeSnapshot(); } catch {}
+  }
   return data;
 }
 export const dbReady = initDb();
 
 function writeSnapshot() {
   if (!db.data) return Promise.resolve();
-  const json = JSON.stringify(db.data);
-  storedBytes = byteLength(json);
+  saveDirty = false;
+  needsMediaCompaction = false;
   try {
     localStorage.setItem(META_KEY, JSON.stringify({ savedAt: Date.now(), version: db.data.version }));
   } catch {}
+  const fullData = db.data;
+  const used = new Set();
+  const stripped = extractMedia(fullData, used);
+  // 主数据仍以字符串保存，这样旧版缓存代码至少还能读到消息文本，不会整库空白
+  const payload = JSON.stringify(stripped);
+  const mediaEntries = [];
+  for (const id of used) {
+    if (!persistedMedia.has(id)) mediaEntries.push([IDB_MEDIA_PREFIX + id, mediaById.get(id)]);
+  }
   pendingSave = pendingSave.then(async () => {
     try {
-      await idbSet(IDB_DATA, json);
+      await idbSetMany([...mediaEntries, [IDB_DATA, payload]]);
+      for (const id of used) persistedMedia.add(id);
+      try { localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY); } catch {}
     } catch (e) {
       try {
-        localStorage.setItem(KEY, json);
-        localStorage.setItem(META_KEY, JSON.stringify({ savedAt: Date.now(), version: db.data.version }));
+        localStorage.setItem(KEY, JSON.stringify(fullData));
+        localStorage.setItem(META_KEY, JSON.stringify({ savedAt: Date.now(), version: fullData.version }));
       } catch (e2) {
         console.warn('保存失败', e2);
       }
@@ -648,6 +781,7 @@ function writeSnapshot() {
 }
 export function save(immediate = false) {
   if (!db.data) return Promise.resolve();
+  saveDirty = true;
   clearTimeout(saveTimer);
   if (immediate) return writeSnapshot();
   saveTimer = setTimeout(() => { void writeSnapshot(); }, 80);
@@ -655,6 +789,11 @@ export function save(immediate = false) {
 }
 export function flushSave() {
   clearTimeout(saveTimer);
+  if (!saveDirty) return pendingSave;
+  return writeSnapshot();
+}
+export function compactMediaStorage() {
+  if (!db.data || !needsMediaCompaction) return Promise.resolve();
   return writeSnapshot();
 }
 
@@ -1003,13 +1142,19 @@ export function importData(obj, mode = 'merge') {
   syncActiveModelKey('tools');
   save(true);
 }
-export function clearAllData() {
+export async function clearAllData() {
   db.data = seedData();
-  save(true);
   localStorage.removeItem(SECRET_KEY);
+  pendingSave = pendingSave.then(async () => {
+    try { await idbClear(); } catch {}
+    mediaById.clear();
+    mediaIdByData.clear();
+    persistedMedia.clear();
+  });
+  await writeSnapshot();
 }
 export function storageUsed() {
-  return storedBytes;
+  return measureSize(db.data);
 }
 
 export { seedData, ts, ago };

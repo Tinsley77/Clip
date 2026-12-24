@@ -311,7 +311,7 @@ export default function CardsView(root, ctx) {
         });
       }
     } else if (cat === 'sticker') {
-      list.innerHTML = `<div class="v2-sticker-library">${arr.map(c => `<button class="v2-library-sticker ${selected.has(c.id) ? 'on' : ''}" data-card="${esc(c.id)}">${c.image ? `<img src="${esc(c.image)}" alt="${esc(c.text || '表情')}">` : `<span class="v2-sticker-ph">${icon('image')}</span>`}${c.text ? `<b>${esc(c.text)}</b>` : ''}<span>${esc(groupName(c.groupId) || cardTag(c))}</span></button>`).join('')}</div>`;
+      list.innerHTML = `<div class="v2-sticker-library">${arr.map(c => `<button class="v2-library-sticker ${selected.has(c.id) ? 'on' : ''}" data-card="${esc(c.id)}">${c.image ? `<img src="${esc(c.image)}" alt="${esc(c.text || '表情')}" loading="lazy" decoding="async">` : `<span class="v2-sticker-ph">${icon('image')}</span>`}${c.text ? `<b>${esc(c.text)}</b>` : ''}<span>${esc(groupName(c.groupId) || cardTag(c))}</span></button>`).join('')}</div>`;
     } else if (cat === 'emoji') {
       list.innerHTML = `<div class="v2-emoji-library">${arr.map(c => `<button class="v2-library-emoji ${selected.has(c.id) ? 'on' : ''}" data-card="${esc(c.id)}"><span>${esc(c.text || '')}</span><small>${esc(EMOJI_LABELS[c.text] || cardTag(c))}</small></button>`).join('')}</div>`;
     } else {
@@ -812,7 +812,11 @@ export function AutoCardsView(root, ctx) {
       };
     }
     root.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
-      mode = b.dataset.mode; error = ''; result = []; resultAt = 0; usedTags = {}; histManage = false;
+      const next = b.dataset.mode;
+      // 历史记录用独立路由，详情返回时才能准确回到历史列表，不会在二级/三级之间来回跳
+      if (next === 'history' && !ctx.path.endsWith('/history')) { go('/cards/auto/history'); return; }
+      if (next !== 'history' && ctx.path.endsWith('/history')) { go('/cards/auto?tab=' + next); return; }
+      mode = next; error = ''; result = []; resultAt = 0; usedTags = {}; histManage = false;
       if (mode === 'history') {
         history = db.data.ai.autoHistory || [];
         const base = history[0] ? new Date(history[0].at) : new Date();
@@ -952,7 +956,7 @@ export function AutoHistoryDetailView(root, ctx) {
       </header>
       <div class="page-body pad">${emptyState({ ic: 'archive', title: '记录不见了', text: '这个生成批次可能已经被删除。' })}</div>
     </div>`;
-    root.querySelector('#btnBack').onclick = () => go('/cards/auto/history');
+    root.querySelector('#btnBack').onclick = () => back('/cards/auto/history');
     return () => {};
   }
   const items = (h.items || []).map(it => {
@@ -979,12 +983,12 @@ export function AutoHistoryDetailView(root, ctx) {
       </div>`).join('') : '<div class="v2-empty-line">这个批次没有保存字卡明细。</div>'}</div>
     </div>
   </div>`;
-  root.querySelector('#btnBack').onclick = () => go(`/cards/auto/history?day=${day}`);
+  root.querySelector('#btnBack').onclick = () => back(`/cards/auto/history?day=${day}`);
   root.querySelector('#histDetailDelete').onclick = async () => {
     if (!(await confirmDialog({ title: '删除这个批次记录？', text: '只删除生成记录，已经填入的字卡不会删除。', ok: '删除', danger: true }))) return;
     db.data.ai.autoHistory = db.data.ai.autoHistory.filter(x => x.id !== h.id);
     save(); toast('已删除生成记录', { ic: 'trash' });
-    go(`/cards/auto/history?day=${day}`, { replace: true });
+    back(`/cards/auto/history?day=${day}`);
   };
   return () => {};
 }
@@ -1004,7 +1008,7 @@ export function BatchCardsView(root) {
   async function runBatch() {
     try {
       const out = await rewriteCards({ groupName: groupLabel(groupId), cards: cardsOf(groupId), prompt });
-      result = out.items.map(it => ({ ...it, selected: it.text !== it.original, selected: it.text !== it.original }));
+      result = out.items.map(it => ({ ...it, selected: it.text !== it.original }));
       batchShowAll = false;
       loading = false;
       stage = 'result'; draw();
@@ -1027,7 +1031,7 @@ export function BatchCardsView(root) {
       if (stage === 'prompt') { stage = 'pick'; draw(); return; }
       if (stage === 'confirm') { stage = 'prompt'; draw(); return; }
       if (stage === 'result') { stage = 'prompt'; draw(); return; }
-      if (stage === 'done') { go('/cards'); return; }
+      if (stage === 'done') { back('/cards'); return; }
       back('/cards');
     };
     if (stage === 'pick') {
@@ -1126,7 +1130,7 @@ export function BatchCardsView(root) {
         <div class="v2-batch-done-note">${icon('check')}<div><b>分组与排序均未改变</b><p>本次仅替换字卡正文，仍可在「${esc(done.groupName)}」中查看。</p></div></div>
       </div>
       <button class="btn primary block" id="batchDoneBack" style="margin-top:auto;flex:none">${icon('folder')}返回「${esc(done.groupName)}」</button>`;
-      box.querySelector('#batchDoneBack').onclick = () => go('/cards');
+      box.querySelector('#batchDoneBack').onclick = () => back('/cards');
       return;
     }
     const changed = result.filter(r => r.text !== r.original);

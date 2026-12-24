@@ -40,7 +40,7 @@ function noteAuthorName(note) {
 function renderImagesBlock(images = []) {
   const list = (images || []).filter(Boolean);
   if (!list.length) return '';
-  return `<div class="v2-note-images">${list.map(src => `<button class="v2-note-img" data-full-image="${esc(src)}"><img src="${esc(src)}" alt="留言图片"></button>`).join('')}</div>`;
+  return `<div class="v2-note-images">${list.map(src => `<button class="v2-note-img" data-full-image><img src="${esc(src)}" alt="留言图片" loading="lazy" decoding="async"></button>`).join('')}</div>`;
 }
 
 function noteCard(n, keyword = '') {
@@ -227,7 +227,10 @@ export default function Board(root, ctx) {
         a.body.querySelector('#noteEdit').onclick = () => { a.close(() => go('/board/edit/' + n.id)); };
       },
     });
-    api.body.querySelectorAll('[data-full-image]').forEach(b => b.onclick = () => openImageViewer({ src: b.dataset.fullImage, name: '留言图片' }));
+    api.body.querySelectorAll('[data-full-image]').forEach(b => b.onclick = () => {
+      const src = b.dataset.fullImage || b.querySelector('img')?.src || '';
+      if (src) openImageViewer({ src, name: '留言图片' });
+    });
   }
 
   function bind() {
@@ -239,7 +242,11 @@ export default function Board(root, ctx) {
     root.querySelector('#btnAdd').onclick = () => go('/board/write');
     list.addEventListener('click', e => {
       const im = e.target.closest('[data-full-image]');
-      if (im) { e.stopPropagation(); openImageViewer({ src: im.dataset.fullImage, name: '留言图片' }); return; }
+      if (im) {
+        const src = im.dataset.fullImage || im.querySelector('img')?.src || '';
+        if (src) { e.stopPropagation(); openImageViewer({ src, name: '留言图片' }); }
+        return;
+      }
       const note = e.target.closest('[data-note]'); if (note) openNote(note.dataset.note);
     });
   }
@@ -286,12 +293,16 @@ export function BoardSearchView(root) {
         return `<section class="v2-search-day"><div class="v2-search-date"><span>${label}</span></div>${groups[day].sort((a, b) => b.at - a.at).map(n => noteCard(n, kw)).join('')}</section>`;
       }).join('')}`;
   };
-  root.querySelector('#btnBack').onclick = () => go('/board');
-  root.querySelector('#searchCancel').onclick = () => go('/board');
+  root.querySelector('#btnBack').onclick = () => back('/board');
+  root.querySelector('#searchCancel').onclick = () => back('/board');
   input.addEventListener('input', e => { keyword = e.target.value; draw(); });
   body.addEventListener('click', e => {
     const im = e.target.closest('[data-full-image]');
-    if (im) { e.stopPropagation(); openImageViewer({ src: im.dataset.fullImage, name: '留言图片' }); return; }
+    if (im) {
+      const src = im.dataset.fullImage || im.querySelector('img')?.src || '';
+      if (src) { e.stopPropagation(); openImageViewer({ src, name: '留言图片' }); }
+      return;
+    }
     const note = e.target.closest('[data-note]');
     if (note) go('/board?note=' + encodeURIComponent(note.dataset.note));
   });
@@ -401,7 +412,7 @@ function boardForm(root, existing) {
     const b = e.target.closest('[data-rmimg]'); if (!b) return;
     images.splice(+b.dataset.rmimg, 1); drawImages(); saveDraft();
   });
-  root.querySelector('#btnBack').onclick = () => go('/board', { replace: true });
+  root.querySelector('#btnBack').onclick = () => back('/board');
   dateInput.onchange = e => { date = e.target.value; syncPickerText(); saveDraft(); };
   timeInput.onchange = e => { time = e.target.value; syncPickerText(); saveDraft(); };
   drawImages();
@@ -413,11 +424,11 @@ function boardForm(root, existing) {
       existing.text = textValue; existing.images = images; existing.date = date; existing.time = time;
       const [Y, M, D] = date.split('-').map(Number); const [hh, mm] = time.split(':').map(Number);
       existing.at = new Date(Y, M - 1, D, hh, mm).getTime();
-      save(); toast('留言已保存', { ic: 'check' }); go('/board', { replace: true });
+      save(); toast('留言已保存', { ic: 'check' }); back('/board');
     } else {
       addBoardEntry({ roleId: role.id, author: 'me', text: textValue, images, date, time, source: 'user' });
       setBoardDraft(role.id, null);
-      toast('已写入留言', { ic: 'check' }); go('/board', { replace: true });
+      toast('已写入留言', { ic: 'check' }); back('/board');
     }
   };
   root.querySelector('#btnSubmit').onclick = submit;
@@ -444,7 +455,7 @@ function boardForm(root, existing) {
 export function BoardWriteView(root) { boardForm(root, null); return () => {}; }
 export function BoardEditView(root, ctx) {
   const note = getBoardEntry(ctx.params.id);
-  if (!note) { toast('这条留言不见了', { ic: 'info' }); go('/board', { replace: true }); return () => {}; }
+  if (!note) { toast('这条留言不见了', { ic: 'info' }); back('/board'); return () => {}; }
   boardForm(root, note); return () => {};
 }
 export function NoteRedirect(root, ctx) { go('/board?note=' + encodeURIComponent(ctx.params.id), { replace: true }); return () => {}; }

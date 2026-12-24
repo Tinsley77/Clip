@@ -116,10 +116,10 @@ export function CallView(root) {
         <div class="v2-call-endlabel">${esc(endLabel)}</div>
       </div>
     </div>`;
-    root.querySelector('#callMin').onclick = () => go('/home');
+    root.querySelector('#callMin').onclick = () => back('/home');
     root.querySelector('#callHang').onclick = () => { hangupCall(); };
     if (['rejected', 'missed', 'ended', 'cancelled'].includes(st.state) && !backTimer) {
-      backTimer = setTimeout(() => { if (location.hash.includes('/call')) go('/home', { replace: true }); }, 1100);
+      backTimer = setTimeout(() => { if (location.hash.includes('/call')) back('/home'); }, 1100);
     }
   }
   off = bus.on('call:state', s => draw(s));

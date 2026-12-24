@@ -164,6 +164,26 @@ export default function ChatSettings(root, ctx) {
     };
     r1.addEventListener('input', () => { saveRange('min'); save(); });
     r2.addEventListener('input', () => { saveRange('max'); save(); });
+    const wrap = r1.closest('.v2-range');
+    if (wrap) {
+      wrap.addEventListener('click', e => {
+        if (e.target.closest('input[type="range"]')) return;
+        const rect = wrap.getBoundingClientRect();
+        if (!rect.width) return;
+        const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+        const min = Number(r1.min), max = Number(r1.max), step = Number(r1.step) || 1;
+        let v = min + ratio * (max - min);
+        v = Math.min(max, Math.max(min, Math.round((v - min) / step) * step + min));
+        const a = Number(r1.value), b = Number(r2.value);
+        if (Math.abs(v - a) <= Math.abs(v - b)) {
+          r1.value = String(Math.min(v, b));
+          r1.dispatchEvent(new Event('input', { bubbles: true }));
+        } else {
+          r2.value = String(Math.max(v, a));
+          r2.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+    }
     paint();
   }
 

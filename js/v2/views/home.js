@@ -4,7 +4,7 @@ import {
 } from '../store.js';
 import { sendMessage, sendEmoji, sendSticker, sendAction, pushPoke, getTyping } from '../engine.js';
 import { openDrawer } from '../shell.js';
-import { go } from '../../router.js';
+import { go, back } from '../../router.js';
 import { bus } from '../../bus.js';
 import {
   toast, openSheet, openMenu, confirmDialog, autoGrow, emptyState, openImageViewer, avatarHtml,
@@ -137,9 +137,9 @@ export default function Home(root) {
     const quoteHtml = renderQuoteBlock(m);
     let inner = '';
     if (m.kind === 'image') {
-      inner = `${quoteHtml}<div class="v2-image-message">${m.image ? `<button class="v2-image-bubble" data-full-image="${esc(m.image)}" data-full-name="${esc(m.text || '照片')}"><img src="${esc(m.image)}" alt="照片"></button>` : `<div class="v2-image-ph">照片</div>`}${m.text && m.text !== '照片' ? `<div class="v2-image-caption">${esc(m.text)}</div>` : ''}</div>`;
+      inner = `${quoteHtml}<div class="v2-image-message">${m.image ? `<button class="v2-image-bubble" data-full-image data-full-name="${esc(m.text || '照片')}"><img src="${esc(m.image)}" alt="照片" loading="lazy" decoding="async"></button>` : `<div class="v2-image-ph">照片</div>`}${m.text && m.text !== '照片' ? `<div class="v2-image-caption">${esc(m.text)}</div>` : ''}</div>`;
     } else if (m.kind === 'sticker') {
-      inner = `${quoteHtml}${m.image ? `<button class="v2-sticker-bubble" data-full-image="${esc(m.image)}" data-full-name="${esc(m.text || '表情包')}"><img src="${esc(m.image)}" alt="${esc(m.text || '表情包')}"></button>` : `<span>${esc(m.text || '表情包')}</span>`}`;
+      inner = `${quoteHtml}${m.image ? `<button class="v2-sticker-bubble" data-full-image data-full-name="${esc(m.text || '表情包')}"><img src="${esc(m.image)}" alt="${esc(m.text || '表情包')}" loading="lazy" decoding="async"></button>` : `<span>${esc(m.text || '表情包')}</span>`}`;
     } else if (m.kind === 'emoji') {
       inner = `${quoteHtml}<div class="v2-emoji-bubble">${esc(m.text)}</div>`;
     } else if (m.kind === 'favorite') {
@@ -163,10 +163,24 @@ export default function Home(root) {
   let renderRoleId = null;
 
   let lastMessageFp = '';
+  let lastRenderedDay = '';
   function messageFingerprint() {
     const list = db.data.messages;
-    const last = list[list.length - 1];
-    return `${list.length}:${last ? last.id : ''}`;
+    let count = 0;
+    let lastId = '';
+    let lastAt = -Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (m.roleId !== role.id) continue;
+      count++;
+      if (Number(m.at) >= lastAt) { lastAt = Number(m.at); lastId = m.id; }
+    }
+    return `${count}:${lastId}`;
+  }
+  function daySeparatorHtml(at) {
+    const day = ymd(new Date(at));
+    const label = day === ymd(new Date()) ? '今天' : (day === ymd(addDays(new Date(), -1)) ? '昨天' : fmtDateCN(day));
+    return `<div class="v2-day-sep"><span>${esc(label)} ${esc(hm(new Date(at)))}</span></div>`;
   }
 
   function renderList({ keepScroll = false } = {}) {
@@ -184,8 +198,7 @@ export default function Home(root) {
       const day = ymd(new Date(m.at));
       if (day !== lastDay) {
         lastDay = day;
-        const label = day === ymd(new Date()) ? '今天' : (day === ymd(addDays(new Date(), -1)) ? '昨天' : fmtDateCN(day));
-        html += `<div class="v2-day-sep"><span>${esc(label)} ${esc(hm(new Date(m.at)))}</span></div>`;
+        html += daySeparatorHtml(m.at);
       }
       html += renderBubble(m);
     });
@@ -197,7 +210,27 @@ export default function Home(root) {
     }
     body.innerHTML = html;
     if (keepScroll) body.scrollTop = top;
+    lastRenderedDay = lastDay;
     lastMessageFp = messageFingerprint();
+  }
+
+  // 新消息只追加当前气泡，避免每来一条回复就重建 300 条消息和图片 DOM
+  function appendMessage(m) {
+    if (!m || m.roleId !== role.id) return false;
+    if (body.querySelector(`[data-mid="${CSS.escape(String(m.id))}"]`)) return false;
+    const empty = body.querySelector('.empty');
+    if (empty) empty.remove();
+    const day = ymd(new Date(m.at));
+    let html = '';
+    if (day !== lastRenderedDay) {
+      html += daySeparatorHtml(m.at);
+      lastRenderedDay = day;
+    }
+    html += renderBubble(m);
+    body.insertAdjacentHTML('beforeend', html);
+    renderCount += 1;
+    lastMessageFp = messageFingerprint();
+    return true;
   }
 
   // 滚到顶部自动加载更早的消息；点击顶部提示条也能触发（兜底）
@@ -289,7 +322,6 @@ export default function Home(root) {
     sendMessage({ roleId: role.id, text, quoteId: quote?.id || null });
     setQuote(null);
     refreshSend();
-    renderList();
     scrollBottom(true);
   }
   sendBtn.addEventListener('click', doSend);
@@ -341,7 +373,7 @@ export default function Home(root) {
           refreshSend();
           setQuote(null);
           sendMessage({ roleId: role.id, text, quoteId: q?.id || null });
-          api.close(() => { renderList(); scrollBottom(true); });
+          api.close(() => { scrollBottom(true); });
         };
         syncTitle();
         ta.focus();
@@ -386,14 +418,14 @@ export default function Home(root) {
           if (tab === '最近') {
             grid.className = 'v2-panel-grid recent';
             grid.innerHTML = items.map(c => {
-              if (c.cat === 'sticker') return `<button class="v2-recent-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || '')}" alt="${esc(c.text || '')}"><small>表情包</small></button>`;
+              if (c.cat === 'sticker') return `<button class="v2-recent-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || '')}" alt="${esc(c.text || '')}" loading="lazy" decoding="async"><small>表情包</small></button>`;
               if (c.cat === 'poke') return `<button class="v2-recent-cell action" data-card="${esc(c.id)}"><span>${esc(c.label || POKE_LABELS[c.text] || String(c.text || '').replace(/\{target\}/g, role.name))}</span><small>动作词</small></button>`;
               return `<button class="v2-recent-cell emoji" data-card="${esc(c.id)}"><span>${esc(c.text || '')}</span><small>Emoji</small></button>`;
             }).join('');
           } else {
             grid.className = 'v2-panel-grid' + (tab === '动作词' ? ' actions' : (tab === '表情包' ? ' stickers' : (tab === 'Emoji' ? ' emojis' : '')));
             grid.innerHTML = items.map(c => {
-              if (tab === '表情包' || c.cat === 'sticker') return `<button class="v2-sticker-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || '')}" alt="${esc(c.text || '')}"><span>${esc(c.text || '')}</span></button>`;
+              if (tab === '表情包' || c.cat === 'sticker') return `<button class="v2-sticker-cell" data-card="${esc(c.id)}"><img src="${esc(c.image || '')}" alt="${esc(c.text || '')}" loading="lazy" decoding="async"><span>${esc(c.text || '')}</span></button>`;
               if (tab === '动作词' || c.cat === 'poke') return `<button class="v2-action-cell" data-card="${esc(c.id)}">${esc(c.label || POKE_LABELS[c.text] || String(c.text || '').replace(/\{target\}/g, role.name))}</button>`;
               return `<button class="v2-emoji-cell" data-card="${esc(c.id)}">${esc(c.text || '')}</button>`;
             }).join('');
@@ -410,7 +442,7 @@ export default function Home(root) {
           if (c.cat === 'poke') sendAction(role.id, c.text, 'me');
           else if (c.cat === 'sticker') sendSticker(c.image, c.text, role.id);
           else if (c.cat === 'emoji') sendEmoji(c.text, role.id);
-          a.close(() => { renderList(); scrollBottom(true); });
+          a.close(() => { scrollBottom(true); });
         });
       },
     });
@@ -441,7 +473,7 @@ export default function Home(root) {
             roleId: role.id, kind: 'favorite', text: c.text || c.title || '',
             meta: { collection: { id: c.id, type: c.type, title: c.title, author: c.author, text: c.text } },
           });
-          a.close(() => { renderList(); scrollBottom(true); });
+          a.close(() => { scrollBottom(true); });
         };
       },
     });
@@ -463,7 +495,7 @@ export default function Home(root) {
           if (!image) return;
           a.close(() => {
             sendMessage({ roleId: role.id, kind: 'image', text: '照片', image });
-            renderList(); scrollBottom(true);
+            scrollBottom(true);
           });
         });
       },
@@ -479,7 +511,7 @@ export default function Home(root) {
   root.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', () => {
     if (b.dataset.tool === 'poke') {
       pushPoke(role.id);
-      renderList(); scrollBottom(true);
+      scrollBottom(true);
       return;
     }
     togglePanel(b.dataset.tool);
@@ -528,7 +560,10 @@ export default function Home(root) {
       return;
     }
     const im = e.target.closest('[data-full-image]');
-    if (im && im.dataset.fullImage) openImageViewer({ src: im.dataset.fullImage, name: im.dataset.fullName || '' });
+    if (im) {
+      const src = im.dataset.fullImage || im.querySelector('img')?.src || '';
+      if (src) openImageViewer({ src, name: im.dataset.fullName || '' });
+    }
   });
   root.querySelector('#btnMenu').addEventListener('click', openDrawer);
   root.querySelector('#btnCall').addEventListener('click', () => go('/call'));
@@ -543,14 +578,14 @@ export default function Home(root) {
   offs.push(bus.on('msg:new', m => {
     if (m.roleId !== role.id) return;
     const stick = atBottom() || m.from === 'me';
-    renderList({ keepScroll: !stick });
+    appendMessage(m);
     if (stick) scrollBottom(true);
   }));
   offs.push(bus.on('msg:update', m => {
     if (m.roleId !== role.id) return;
-    const stick = atBottom();
-    renderList({ keepScroll: !stick });
-    if (stick) scrollBottom();
+    const group = body.querySelector(`[data-mid="${CSS.escape(String(m.id))}"]`);
+    const timeNode = group && group.querySelector('.v2-msg-time');
+    if (timeNode) timeNode.innerHTML = `${esc(msgTimeLabel(m.at))}${statusHtml(m)}`;
   }));
   offs.push(bus.on('typing', d => {
     if (d.roleId !== role.id) return;
@@ -616,7 +651,7 @@ export function SendCollectionView(root) {
     </div>
     ${list.length ? `<div class="v2-send-fav-foot"><button class="btn green block" id="sendFav">${icon('send')}发送到当前聊天</button></div>` : ''}
   </div>`;
-  root.querySelector('#btnBack').onclick = () => go('/home');
+  root.querySelector('#btnBack').onclick = () => back('/home');
   root.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => {
     selected = b.dataset.pick;
     root.querySelectorAll('[data-pick]').forEach(x => x.classList.toggle('on', x === b));
@@ -629,7 +664,7 @@ export function SendCollectionView(root) {
       roleId: role.id, kind: 'favorite', text: c.text || c.title || '',
       meta: { collection: { id: c.id, type: c.type, title: c.title, author: c.author, text: c.text } },
     });
-    go('/home');
+    back('/home');
   };
   return () => {};
 }

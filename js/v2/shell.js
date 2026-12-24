@@ -241,7 +241,7 @@ export function openDrawer() {
       ok: '确认清除', danger: true,
     });
     if (!ok) return;
-    clearAllData();
+    await clearAllData();
     await flushSave();
     close();
     toast('已清除数据，正在重新开始…', { ic: 'check' });

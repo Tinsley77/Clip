@@ -74,7 +74,7 @@ export function pickOneImage() {
 }
 
 export function renderImages(images = [], cls = '') {
-  return images.filter(Boolean).map(src => `<button class="v2-thumb ${cls}" data-full-image="${esc(src)}"><img src="${esc(src)}" alt="图片"></button>`).join('');
+  return images.filter(Boolean).map(src => `<button class="v2-thumb ${cls}" data-full-image><img src="${esc(src)}" alt="图片" loading="lazy" decoding="async"></button>`).join('');
 }
 
 export function collect({ type, item, roleId, author, text, title, sourceAt }) {
@@ -90,8 +90,10 @@ export function collect({ type, item, roleId, author, text, title, sourceAt }) {
 export function imageViewer(root) {
   root.addEventListener('click', e => {
     const img = e.target.closest('[data-full-image]');
-    if (!img || !img.dataset.fullImage) return;
-    import('../../ui.js').then(m => m.openImageViewer({ src: img.dataset.fullImage, name: img.dataset.fullName || '图片' }));
+    if (!img) return;
+    const src = img.dataset.fullImage || img.querySelector('img')?.src || '';
+    if (!src) return;
+    import('../../ui.js').then(m => m.openImageViewer({ src, name: img.dataset.fullName || '图片' }));
   });
 }
 

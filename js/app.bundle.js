@@ -4250,6 +4250,27 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             });
           };
           syncTitle();
+
+          // 软键盘适配：按可视视口把面板抬到键盘上方，避免输入框和底部按钮被挤压/遮挡
+          const vv = window.visualViewport;
+          const applyKb = () => {
+            if (!vv) return;
+            const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+            api.el.style.setProperty("--kb-h", kb + "px");
+          };
+          applyKb();
+          const onKb = () => applyKb();
+          if (vv) { vv.addEventListener("resize", onKb); vv.addEventListener("scroll", onKb); }
+          window.addEventListener("resize", onKb);
+          const obs = new MutationObserver(() => {
+            if (!document.body.contains(api.el)) {
+              obs.disconnect();
+              if (vv) { vv.removeEventListener("resize", onKb); vv.removeEventListener("scroll", onKb); }
+              window.removeEventListener("resize", onKb);
+            }
+          });
+          obs.observe(document.body, { childList: true, subtree: true });
+
           ta.focus();
           ta.selectionStart = ta.selectionEnd = ta.value.length;
           setCount();
@@ -9325,6 +9346,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     }
     start();
     mountCallOverlay();
+    if (typeof window.__removeBootSplash === "function") window.__removeBootSplash();
     window.__clip = { db, go, save, fastForward, tick };
     setTimeout(() => {
       try {

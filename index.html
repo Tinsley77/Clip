@@ -3,18 +3,29 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f7f7f5">
+<meta name="theme-color" content="#DAFDA9">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="夹子">
 <meta name="description" content="夹子 · 多角色留言板、信封与对话。">
 <title>夹子</title>
 <link rel="manifest" href="./manifest.json">
-<link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<link rel="icon" href="./icons/icon-32.png" sizes="32x32">
+<link rel="icon" href="./icons/icon-48.png" sizes="48x48">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon-180.png">
 <link rel="stylesheet" href="./css/app.css">
+<style>
+  .boot-splash{position:fixed;inset:0;z-index:99999;overflow:hidden;background:#DAFDA9;}
+  .boot-bg{position:absolute;top:0;left:0;width:100%;height:auto;object-fit:cover;object-position:top center;}
+  .boot-name{position:absolute;left:50%;bottom:calc(5% + var(--safe-bottom,0px));transform:translateX(-50%);width:21%;max-width:105px;height:auto;}
+  .boot-splash.hide{opacity:0;transition:opacity .25s ease;pointer-events:none;}
+</style>
 </head>
 <body>
+<div id="bootSplash" class="boot-splash" aria-hidden="true">
+  <img class="boot-bg" src="./icons/splash-bg.jpg" alt="">
+  <img class="boot-name" src="./icons/splash-name.png" alt="">
+</div>
 <div class="app" id="app">
   <div class="screen" id="screen" aria-live="polite"></div>
 
@@ -27,6 +38,28 @@
   <div class="toast-root" id="toastRoot"></div>
 </div>
 <noscript><div class="noscript">夹子需要开启 JavaScript 才能使用。</div></noscript>
+<script>
+  window.__bootStart = Date.now();
+  window.__bootMin = 1200; // 启动画面最短停留毫秒数，避免一闪而过
+  window.__removeBootSplash = function () {
+    var el = document.getElementById('bootSplash');
+    if (!el) return;
+    var wait = Math.max(0, window.__bootMin - (Date.now() - window.__bootStart));
+    setTimeout(function () {
+      el.classList.add('hide');
+      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 260);
+    }, wait);
+  };
+  // 兜底：首屏加载完成后仍未主动移除，则自动收起，避免一直卡在启动画面
+  window.addEventListener('load', function () {
+    setTimeout(function () { if (document.getElementById('bootSplash')) window.__removeBootSplash(); }, 600);
+  });
+  // 卡死兜底：最长 2.5 秒强制移除，不做淡出
+  setTimeout(function () {
+    var el = document.getElementById('bootSplash');
+    if (el) el.remove();
+  }, 2500);
+</script>
 <script>
 (function () {
   var s = document.createElement('script');

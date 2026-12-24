@@ -112,6 +112,7 @@ window.addEventListener('pagehide', () => save(true));
   }
   start();
   mountCallOverlay();
+  if (typeof window.__removeBootSplash === 'function') window.__removeBootSplash();
   window.__clip = { db, go, save, fastForward, tick };
 
   setTimeout(() => {

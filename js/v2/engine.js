@@ -702,6 +702,15 @@ function dueChatProactivePlan(planList, nowMs) {
     return minutes >= start && minutes < end;
   }) || null;
 }
+function chatProactiveInWindow(planList, nowMs) {
+  if (!planList.length) return false;
+  const d = new Date(nowMs);
+  const minutes = d.getHours() * 60 + d.getMinutes();
+  return planList.some(p => {
+    const start = chatProactiveTime(p.start), end = chatProactiveTime(p.end);
+    return minutes >= start && minutes < end;
+  });
+}
 function chatProactiveSourceMode() {
   if (db.data.ai.chat.enabled) {
     if (chatConfigReady().ok) return 'ai';
@@ -772,17 +781,16 @@ function processChatProactiveCheck(job) {
       const role = activeRole();
       if (role && !hasProactiveChatPending()) {
         const plans = validChatProactivePlans();
-        if (plans.length) {
-          const plan = dueChatProactivePlan(plans, now());
-          if (plan) {
-            const mode = chatProactiveSourceMode();
-            if (chatProactiveSourceAvailable(mode)) {
-              addProactiveChatReplyJob(role.id, mode, plan.id);
-              plan.lastFiredDate = ymd(new Date());
-              save();
-            }
+        const ts = now();
+        const plan = dueChatProactivePlan(plans, ts);
+        if (plan) {
+          const mode = chatProactiveSourceMode();
+          if (chatProactiveSourceAvailable(mode)) {
+            addProactiveChatReplyJob(role.id, mode, plan.id);
+            plan.lastFiredDate = ymd(new Date());
+            save();
           }
-        } else if (Math.random() < 0.03) {
+        } else if (!chatProactiveInWindow(plans, ts) && Math.random() < 0.03) {
           const mode = chatProactiveSourceMode();
           if (chatProactiveSourceAvailable(mode)) addProactiveChatReplyJob(role.id, mode, null);
         }

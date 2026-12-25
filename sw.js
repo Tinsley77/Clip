@@ -1,4 +1,4 @@
-const CACHE = 'clip-v2.0.98';
+const CACHE = 'clip-v2.0.99';
 const ASSETS = [
   './',
   './index.html',

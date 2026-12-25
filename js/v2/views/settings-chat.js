@@ -50,7 +50,7 @@ export default function ChatSettings(root, ctx) {
   root.querySelector('#btnHelp').onclick = () => openSheet({
     title: '聊天设置怎么理解',
     body: `<div class="v2-help-text">
-      <p><b>消息页</b>：即时聊天。每条用户消息独立触发回复；AI 开启时回复数量、等待区间生效，单条字卡数量不生效。对方每条文本回复独立有 20% 概率附带表情包、20% 概率附带 Emoji；表情混入开启时 Emoji 与文字同条发送，关闭则单独发送。主动回复按固定间隔检查；没有有效计划时每次有 3% 概率触发，设置计划后仅在计划时段内首次检查 100% 触发，每条计划每天一次；仅发送给当前对话角色。</p>
+      <p><b>消息页</b>：即时聊天。每条用户消息独立触发回复；AI 开启时回复数量、等待区间生效，单条字卡数量不生效。对方每条文本回复独立有 20% 概率附带表情包、20% 概率附带 Emoji；表情混入开启时 Emoji 与文字同条发送，关闭则单独发送。主动回复按固定间隔检查；计划时间段内首次检查 100% 触发，每条计划每天一次；不在任何计划时间段内时，每次检查有 3% 概率触发；仅发送给当前对话角色。</p>
       <p><b>留言板</b>：每天固定 1 条，额外计划是可增加的异步留言；每条留言独立抽主字卡。到默认发送时间时，也会为每个角色随机切换一次对方状态。</p>
       <p><b>信封</b>：完成即寄出；回信等待从用户寄出后开始；主动写信与回信等待互不替代。</p>
       <p>滑块的总区间由用户设置；当前显示的是区间内的示例值。</p>
@@ -92,10 +92,10 @@ export default function ChatSettings(root, ctx) {
           <div class="v2-range" id="chatProactiveRange"><input type="range" min="1" max="7200" step="1" value="${Math.min(7200, Math.max(1, Number(st.proactiveInterval) || 300))}" aria-label="主动回复间隔"><div class="v2-range-track"></div></div>
         </div>
         <div class="v2-plan-head"><span>定时计划</span><span>${(st.proactivePlans || []).length} / 3</span></div>
-        ${(st.proactivePlans || []).length ? st.proactivePlans.map((p, i) => `<button class="v2-plan-row" data-chat-plan="${i}"><span class="v2-plan-main"><b>${esc(p.name || '主动回复计划')}</b><span>${esc(p.start)} – ${esc(p.end)}</span></span><span class="v2-plan-side"><span class="v2-plan-max">每天</span><span>时段内 100%</span></span></button>`).join('') : '<div class="v2-empty-line">还没有计划。没有计划时按 3% 概率随机触发；添加计划后只在计划时段内触发。</div>'}
+        ${(st.proactivePlans || []).length ? st.proactivePlans.map((p, i) => `<button class="v2-plan-row" data-chat-plan="${i}"><span class="v2-plan-main"><b>${esc(p.name || '主动回复计划')}</b><span>${esc(p.start)} – ${esc(p.end)}</span></span><span class="v2-plan-side"><span class="v2-plan-max">每天</span><span>时段内 100%</span></span></button>`).join('') : '<div class="v2-empty-line">还没有计划。每次间隔按 3% 概率随机触发；添加计划后，时段内首次检查 100%，时段外仍按 3% 概率。</div>'}
         <button class="v2-add-plan" id="addChatProactivePlan" ${(st.proactivePlans || []).length >= 3 ? 'disabled' : ''}>${icon('plus')}新建计划</button>
       </div>
-      <div class="v2-letter-note">没有有效计划时，每次间隔有 3% 概率触发；设置计划后，仅在计划时间段内首次检查 100% 触发，每条计划每天一次。计划按当前对话角色发送。</div>`;
+      <div class="v2-letter-note">计划时间段内，首次间隔检查 100% 触发，每条计划每天一次；不在任何计划时间段内时，每次间隔有 3% 概率触发。计划按当前对话角色发送。</div>`;
     bindMsg();
   }
   function bindMsg() {
@@ -156,7 +156,7 @@ export default function ChatSettings(root, ctx) {
       title: existing ? '编辑主动回复计划' : '新建主动回复计划',
       body: `<div class="v2-edit-field"><div class="v2-field-head"><span>计划名称</span><span>最多 12 字</span></div><input class="input" id="chatPlanName" maxlength="12" value="${esc(draft.name)}" placeholder="例如：午间空隙"></div>
         <div class="v2-edit-field"><div class="v2-field-head"><span>每天时间段</span><span>时段内首次检查 100%</span></div><div class="v2-time-row"><input type="time" id="chatPlanStart" value="${esc(draft.start)}"><span>至</span><input type="time" id="chatPlanEnd" value="${esc(draft.end)}"></div></div>
-        <p class="v2-edit-hint">没有计划时按 3% 随机触发；有有效计划后只在计划时段内触发。实际触发时刻仍受主动回复间隔影响。</p>
+        <p class="v2-edit-hint">计划时段内首次检查 100%；不在任何计划时段内时按 3% 随机触发。实际触发时刻仍受主动回复间隔影响。</p>
         <div class="form-actions" style="display:flex;gap:8px;margin-top:14px">${existing ? '<button class="btn danger" id="chatPlanDel">删除</button>' : '<button class="btn" id="chatPlanCancel">取消</button>'}<button class="btn primary" id="chatPlanSave" style="flex:1">${existing ? '保存修改' : '创建计划'}</button></div>`,
       onMount(a) {
         a.body.querySelector('#chatPlanCancel')?.addEventListener('click', () => a.close());

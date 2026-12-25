@@ -424,6 +424,46 @@ function mergeModelPool(d) {
   }
 }
 
+const AUTO_TAG_DEFAULTS = [
+  { id: 'mood', name: '心情', options: ['开心', '难过', '思念', '平静'] },
+  { id: 'place', name: '地点', options: ['家里', '公司', '咖啡厅', '沙发'] },
+  { id: 'length', name: '字数', options: ['10 字以内', '20 字以内', '30 字以内'] },
+];
+export function defaultAutoTagDims() {
+  return AUTO_TAG_DEFAULTS.map(d => ({ id: d.id, name: d.name, options: [...d.options] }));
+}
+export function normalizeAutoTagDims(value) {
+  if (!Array.isArray(value)) return defaultAutoTagDims();
+  const out = [];
+  const names = new Set();
+  const ids = new Set();
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue;
+    const name = String(raw.name || '').trim();
+    const nameKey = normalizeStrict(name);
+    if (!name || !nameKey || names.has(nameKey)) continue;
+    let id = String(raw.id || '').trim();
+    if (!id || ids.has(id)) id = uid('tag');
+    ids.add(id);
+    names.add(nameKey);
+    const options = [];
+    const seen = new Set();
+    for (const item of Array.isArray(raw.options) ? raw.options : []) {
+      const text = String(item || '').trim();
+      const textKey = normalizeStrict(text);
+      if (!text || !textKey || textKey === '无' || seen.has(textKey)) continue;
+      seen.add(textKey);
+      options.push(text);
+    }
+    out.push({ id, name, options });
+  }
+  return out;
+}
+export function autoTagDims() {
+  if (!db.data || !db.data.ai || !Array.isArray(db.data.ai.autoTagDims)) return defaultAutoTagDims();
+  return db.data.ai.autoTagDims;
+}
+
 function seedAi(roles) {
   const profiles = {
     r_adao: '你是阿岛，语气温和、真诚，像熟悉的人在认真回应。保留一点生活感和牵挂，不使用机械客服语气，不刻意煽情。尊重用户的表达节奏，不连续追问，不替用户做决定。',
@@ -444,8 +484,41 @@ function seedAi(roles) {
     tokenUsage: [],
     failures: [],
     autoHistory: [],
+    autoTagDims: defaultAutoTagDims(),
     cardPrompt: '语气温和、真诚，像 TA 在认真回应用户。保留一点生活感和牵挂，不使用机械客服语气，不刻意煽情。',
   };
+}
+
+function normalizeChatTime(value) {
+  const m = String(value || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return '';
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return '';
+  return `${String(h).padStart(2, '0')}:${m[2]}`;
+}
+function normalizeChatProactivePlans(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  const ids = new Set();
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue;
+    const start = normalizeChatTime(raw.start);
+    const end = normalizeChatTime(raw.end);
+    if (!start || !end || start >= end) continue;
+    let id = String(raw.id || '').trim();
+    if (!id || ids.has(id)) id = uid('pp');
+    ids.add(id);
+    out.push({
+      id,
+      name: String(raw.name || '').trim().slice(0, 12),
+      start,
+      end,
+      lastFiredDate: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.lastFiredDate || '')) ? raw.lastFiredDate : '',
+    });
+    if (out.length >= 3) break;
+  }
+  return out;
 }
 
 function seedData() {
@@ -453,9 +526,9 @@ function seedData() {
   const today = ymd(now);
   const activeRoleId = 'r_adao';
   const roles = [
-    { id: 'r_adao', name: '阿岛', emoji: '🌿', color: '#8ED125', nicknames: ['岛岛', '阿岛同学', '岛老师'], statusCardId: '', createdAt: ago(420, 10, 0) },
-    { id: 'r_xiaodao', name: '小岛', emoji: '🍊', color: '#F5A623', nicknames: ['小岛'], statusCardId: '', createdAt: ago(300, 15, 20) },
-    { id: 'r_azhou', name: '阿昼', emoji: '☀️', color: '#EDA43C', nicknames: ['阿昼'], statusCardId: '', createdAt: ago(180, 9, 30) },
+    { id: 'r_adao', name: '阿岛', emoji: '🌿', color: '#8ED125', nicknames: ['岛岛', '阿岛同学', '岛老师'], statusCardId: '', statusAutoDate: '', createdAt: ago(420, 10, 0) },
+    { id: 'r_xiaodao', name: '小岛', emoji: '🍊', color: '#F5A623', nicknames: ['小岛'], statusCardId: '', statusAutoDate: '', createdAt: ago(300, 15, 20) },
+    { id: 'r_azhou', name: '阿昼', emoji: '☀️', color: '#EDA43C', nicknames: ['阿昼'], statusCardId: '', statusAutoDate: '', createdAt: ago(180, 9, 30) },
   ];
   const profile = { name: '林沫', emoji: '🌙', color: '#6f8fc9', nicknames: ['沫沫'] };
   return {
@@ -483,7 +556,8 @@ function seedData() {
     ai: seedAi(roles),
     settings: {
       chat: {
-        quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true,
+        quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true,
+        proactive: false, proactiveInterval: 300, proactivePlans: [],
         replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: 's',
       },
       board: { dailyTime: '21:30', cardMin: 1, cardMax: 3, proactiveExtra: false, plans: [] },
@@ -511,7 +585,7 @@ function migrateV11(old) {
   const roles = (old.roles || []).map(r => ({
     id: r.id, name: r.name || 'TA', emoji: r.emoji || '', color: r.color || '#8a94a6',
     avatar: r.avatar || '', nicknames: Array.isArray(r.nicknames) ? r.nicknames : [],
-    statusCardId: statusFallback, createdAt: r.createdAt || nowMs(),
+    statusCardId: statusFallback, statusAutoDate: '', createdAt: r.createdAt || nowMs(),
   }));
   if (!roles.length) roles.push(...base.roles);
   const profile = {
@@ -570,6 +644,8 @@ function migrateV11(old) {
     chat: {
       quote: oldChat.quote !== false, readReceipt: oldChat.readReceipt !== false, receiptStyle: oldChat.receiptStyle === 'icon' ? 'icon' : 'text',
       readNoReply: oldChat.readNoReply !== false, typing: oldChat.typing !== false, callIncoming: oldChat.callIncoming !== false,
+      emojiMixEnabled: oldChat.emojiMixEnabled !== false,
+      proactive: false, proactiveInterval: 300, proactivePlans: [],
       replyCount: ['1', '2', '3', 'random'].includes(String(oldChat.replyCount)) ? String(oldChat.replyCount) : 'random',
       cardMin: clamp(Number(oldChat.cardMin) || 1, 1, 6), cardMax: clamp(Number(oldChat.cardMax) || 2, 1, 6),
       waitMin: clamp(Number(oldChat.waitMin) || 1, 1, 120), waitMax: clamp(Number(oldChat.waitMax) || 15, 1, 120),
@@ -629,6 +705,7 @@ function loadLocalData() {
 function normalizeLoaded(d) {
   d.version = 20;
   d.roles = Array.isArray(d.roles) ? d.roles : [];
+  d.roles.forEach(r => { if (r && typeof r.statusAutoDate !== 'string') r.statusAutoDate = ''; });
   d.messages = Array.isArray(d.messages) ? d.messages : [];
   d.letters = Array.isArray(d.letters) ? d.letters : [];
   d.collections = Array.isArray(d.collections) ? d.collections : [];
@@ -647,7 +724,11 @@ function normalizeLoaded(d) {
   d.settings = d.settings || {};
   const legacyChat = d.settings.chat && typeof d.settings.chat === 'object' ? d.settings.chat : {};
   const needWaitScale = legacyChat.waitUnit !== 's';
-  d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true, replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: 's' }, ...legacyChat };
+  d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true, proactive: false, proactiveInterval: 300, proactivePlans: [], replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: 's' }, ...legacyChat };
+  d.settings.chat.emojiMixEnabled = d.settings.chat.emojiMixEnabled !== false;
+  d.settings.chat.proactive = d.settings.chat.proactive === true;
+  d.settings.chat.proactiveInterval = clamp(Number(d.settings.chat.proactiveInterval) || 300, 1, 7200);
+  d.settings.chat.proactivePlans = normalizeChatProactivePlans(d.settings.chat.proactivePlans);
   if (needWaitScale) {
     // 老数据里等待区间以「分钟」存储，统一换算成「秒」，最小支持 1 秒。
     // 但必须确认值确实像「分钟」：早期版本已经把秒写进去了却没写 waitUnit，
@@ -698,6 +779,7 @@ function normalizeLoaded(d) {
   d.ai.tokenUsage = Array.isArray(d.ai.tokenUsage) ? d.ai.tokenUsage : [];
   d.ai.failures = Array.isArray(d.ai.failures) ? d.ai.failures : [];
   d.ai.autoHistory = Array.isArray(d.ai.autoHistory) ? d.ai.autoHistory : [];
+  d.ai.autoTagDims = Array.isArray(d.ai.autoTagDims) ? normalizeAutoTagDims(d.ai.autoTagDims) : defaultAutoTagDims();
   d.board = d.board || { entries: [], meta: {} };
   d.board.entries = Array.isArray(d.board.entries) ? d.board.entries : [];
   d.board.meta = d.board.meta || {};

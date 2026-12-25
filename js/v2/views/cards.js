@@ -1,8 +1,9 @@
 import {
-  db, save, activeRole, cardsFor, mainCards, addCard, updateCard, deleteCards, setRoleStatus, statusCard,
+  db, save, activeRole, cardsFor, mainCards, addCard, updateCard, deleteCards, setRoleStatus, statusCard, autoTagDims,
 } from '../store.js';
 import { go, back } from '../../router.js';
 import { toast, openSheet, openMenu, confirmDialog, emptyState, openImageViewer, avatarHtml } from '../../ui.js';
+import { bus } from '../../bus.js';
 import { icon } from '../../icons.js';
 import { esc, uid, fmtDateTime, normalizeStrict, hm, ymd } from '../../util.js';
 import { actionText, sourceText, pickOneImage, pickImages } from './shared.js';
@@ -419,8 +420,11 @@ export default function CardsView(root, ctx) {
   root.querySelector('#btnAdd').onclick = () => cardAddSheet({ cat, onDone: draw });
   root.querySelector('#goAuto').onclick = () => go('/cards/auto');
   root.querySelector('#goBatch').onclick = () => go('/cards/batch');
+  const offStatus = bus.on('role:status', r => {
+    if (r && r.id === role.id && cat === 'status') draw();
+  });
   draw();
-  return () => {};
+  return () => { offStatus(); };
 }
 
 const GROUP_COLORS = ['#8ED125', '#F5C94E', '#F5A623', '#FF7A7A', '#6E9BFF', '#B58CFF', '#F49AC1', '#2E2E2E'];
@@ -558,28 +562,39 @@ function openCardEdit(c, after) {
   });
 }
 
-const AUTO_DIMS = [
-  { key: '心情', options: ['开心', '难过', '思念', '平静'] },
-  { key: '地点', options: ['家里', '公司', '咖啡厅', '沙发'] },
-  { key: '字数', options: ['10 字以内', '20 字以内', '30 字以内'] },
-];
 function tagChips(dim, selected, mode = 'manual') {
   return `<div class="v2-auto-chips">${['无', ...dim.options].map(opt => {
     let on = false;
     if (opt === '无') on = mode === 'manual' && !selected.length;
     else on = selected.includes(opt);
-    return `<button class="${on ? 'on' : ''}" data-opt="${esc(opt)}">${opt}</button>`;
+    return `<button class="${on ? 'on' : ''}" data-opt="${esc(opt)}">${esc(opt)}</button>`;
   }).join('')}</div>`;
 }
 
 export function AutoCardsView(root, ctx) {
   const role = activeRole();
   let mode = ctx.path.endsWith('/history') ? 'history' : ['manual', 'auto', 'history'].includes(ctx.query.tab) ? ctx.query.tab : 'manual';
-  const selectedTags = {
-    心情: mode === 'auto' ? ['开心', '思念'] : [],
-    地点: mode === 'auto' ? ['家里', '咖啡厅'] : [],
-    字数: mode === 'auto' ? ['20 字以内'] : [],
-  };
+  const selectedTags = Object.create(null);
+  function pruneSelectedTags() {
+    const dims = autoTagDims();
+    const byId = new Map(dims.map(d => [d.id, d]));
+    for (const id of Object.keys(selectedTags)) {
+      const dim = byId.get(id);
+      if (!dim) { delete selectedTags[id]; continue; }
+      const allowed = new Set(dim.options);
+      const kept = (selectedTags[id] || []).filter(x => allowed.has(x));
+      if (kept.length) selectedTags[id] = kept;
+      else delete selectedTags[id];
+    }
+  }
+  function selectedLabels() {
+    const labels = {};
+    for (const dim of autoTagDims()) {
+      const picked = selectedTags[dim.id] || [];
+      labels[dim.name] = picked.length ? [...picked] : ['无'];
+    }
+    return labels;
+  }
   let prompt = db.data.ai.cardPrompt || '';
   let result = [];
   let resultAt = 0;
@@ -653,6 +668,144 @@ export function AutoCardsView(root, ctx) {
     });
   }
 
+  function openTagManager() {
+    if (!Array.isArray(db.data.ai.autoTagDims)) db.data.ai.autoTagDims = autoTagDims();
+    pruneSelectedTags();
+    const managerHtml = () => {
+      const dims = autoTagDims();
+      return `<div class="v2-auto-tag-manager">
+        <div class="v2-auto-default-note">${icon('fileText')}<div><b>标签负责内容条件</b><span>每个大标签是一组条件；自动模式每组随机抽 1 个小标签，没有小标签时抽到「无」。</span></div></div>
+        ${dims.length ? dims.map(dim => `<section class="v2-auto-tag-group" data-dim="${esc(dim.id)}">
+          <header class="v2-auto-tag-head">
+            <div><b>${esc(dim.name)}</b><span>抽取池 ${dim.options.length + 1} 项</span></div>
+            <div class="v2-auto-tag-ops">
+              <button data-tag-rename="${esc(dim.id)}" aria-label="重命名大标签">${icon('edit')}</button>
+              <button data-tag-delete-group="${esc(dim.id)}" aria-label="删除大标签">${icon('trash')}</button>
+            </div>
+          </header>
+          <div class="v2-auto-chips v2-auto-tag-chips">
+            <span class="v2-auto-tag-chip default">无</span>
+            ${dim.options.map((opt, i) => `<span class="v2-auto-tag-chip">${esc(opt)}<button data-tag-remove="${i}" data-dim="${esc(dim.id)}" aria-label="删除标签 ${esc(opt)}">${icon('close')}</button></span>`).join('')}
+          </div>
+          <button class="v2-auto-add-tag" data-add-tags="${esc(dim.id)}">${icon('plus')}添加标签</button>
+        </section>`).join('') : `<div class="v2-auto-tag-empty">还没有大标签。点击下方按钮创建第一组，再添加小标签。</div>`}
+        <button class="btn block v2-auto-tag-addgroup" id="autoTagAddGroup">${icon('plus')}新增大标签</button>
+      </div>`;
+    };
+    openSheet({
+      title: '自动创造标签',
+      className: 'v2-auto-tag-sheet',
+      body: '<div id="autoTagManager"></div>',
+      footer: `<button class="btn green block" id="autoTagDone">完成</button>`,
+      onMount(a) {
+        const host = a.body.querySelector('#autoTagManager');
+        const commit = () => { save(); pruneSelectedTags(); refresh(); draw(); };
+        const refresh = () => {
+          host.innerHTML = managerHtml();
+          bind();
+        };
+        const addTags = id => {
+          const dim = autoTagDims().find(d => d.id === id);
+          if (!dim) return;
+          openSheet({
+            title: `添加标签 · ${esc(dim.name)}`,
+            body: `<p class="v2-edit-hint" style="margin:0 0 12px">每行一条；空行、重复标签和内置「无」会自动跳过。</p>
+              <div class="v2-edit-field" style="margin:0"><div class="v2-field-head"><span>小标签</span><span>每行一条</span></div><textarea class="textarea v2-add-textarea" id="autoTagBatchInput" placeholder="例如：\n加班\n旅行"></textarea></div>`,
+            footer: `<button class="btn" id="autoTagBatchCancel">取消</button><button class="btn green" id="autoTagBatchSave" style="flex:1;margin-left:8px">添加标签</button>`,
+            onMount(b) {
+              const ta = b.body.querySelector('#autoTagBatchInput');
+              ta.focus();
+              b.el.querySelector('#autoTagBatchCancel').onclick = () => b.close();
+              b.el.querySelector('#autoTagBatchSave').onclick = () => {
+                const seen = new Set(dim.options.map(normalizeStrict));
+                const lines = String(ta.value || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+                let added = 0;
+                for (const line of lines) {
+                  const key = normalizeStrict(line);
+                  if (!key || key === '无' || seen.has(key)) continue;
+                  seen.add(key);
+                  dim.options.push(line);
+                  added++;
+                }
+                if (!added) { toast('没有可添加的新标签', { ic: 'info' }); return; }
+                b.close(() => { commit(); toast(`已添加 ${added} 个标签`, { ic: 'check' }); });
+              };
+            },
+          });
+        };
+        const renameDim = id => {
+          const dim = autoTagDims().find(d => d.id === id);
+          if (!dim) return;
+          openSheet({
+            title: '重命名大标签',
+            body: `<div class="v2-edit-field" style="margin:0"><div class="v2-field-head"><span>大标签名称</span><span>最多 12 字</span></div><input class="input" id="autoTagDimName" maxlength="12" value="${esc(dim.name)}" placeholder="填写大标签名称"></div>`,
+            footer: `<button class="btn" id="autoTagDimCancel">取消</button><button class="btn green" id="autoTagDimSave" style="flex:1;margin-left:8px">保存修改</button>`,
+            onMount(b) {
+              const input = b.body.querySelector('#autoTagDimName');
+              const saveRename = () => {
+                const name = input.value.trim();
+                if (!name) { toast('先填写大标签名称', { ic: 'info', ms: 2000 }); return; }
+                if (autoTagDims().some(d => d.id !== id && normalizeStrict(d.name) === normalizeStrict(name))) { toast('已经有同名的大标签', { ic: 'info' }); return; }
+                dim.name = name;
+                b.close(() => { commit(); toast('大标签已重命名', { ic: 'check' }); });
+              };
+              input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveRename(); } });
+              input.focus();
+              b.el.querySelector('#autoTagDimCancel').onclick = () => b.close();
+              b.el.querySelector('#autoTagDimSave').onclick = saveRename;
+            },
+          });
+        };
+        const addDim = () => {
+          openSheet({
+            title: '新增大标签',
+            body: `<p class="v2-edit-hint" style="margin:0 0 12px">大标签是一组内容条件；新建后再为它添加小标签。</p>
+              <div class="v2-edit-field" style="margin:0"><div class="v2-field-head"><span>大标签名称</span><span>最多 12 字</span></div><input class="input" id="autoTagNewDim" maxlength="12" placeholder="例如：话题"></div>`,
+            footer: `<button class="btn" id="autoTagNewCancel">取消</button><button class="btn green" id="autoTagNewSave" style="flex:1;margin-left:8px">创建大标签</button>`,
+            onMount(b) {
+              const input = b.body.querySelector('#autoTagNewDim');
+              const create = () => {
+                const name = input.value.trim();
+                if (!name) { toast('先填写大标签名称', { ic: 'info' }); return; }
+                if (autoTagDims().some(d => normalizeStrict(d.name) === normalizeStrict(name))) { toast('已经有同名的大标签', { ic: 'info' }); return; }
+                db.data.ai.autoTagDims.push({ id: uid('tag'), name, options: [] });
+                b.close(() => { commit(); toast('大标签已创建', { ic: 'check' }); });
+              };
+              input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
+              input.focus();
+              b.el.querySelector('#autoTagNewCancel').onclick = () => b.close();
+              b.el.querySelector('#autoTagNewSave').onclick = create;
+            },
+          });
+        };
+        const bind = () => {
+          host.querySelectorAll('[data-tag-rename]').forEach(b => b.onclick = () => renameDim(b.dataset.tagRename));
+          host.querySelectorAll('[data-tag-delete-group]').forEach(b => b.onclick = async () => {
+            const dim = autoTagDims().find(d => d.id === b.dataset.tagDeleteGroup);
+            if (!dim) return;
+            const ok = await confirmDialog({ title: `删除「${dim.name}」？`, text: '这个条件组和其中的小标签会被删除；已有字卡、生成结果和历史记录不受影响。', ok: '删除大标签', danger: true });
+            if (!ok) return;
+            db.data.ai.autoTagDims = autoTagDims().filter(d => d.id !== dim.id);
+            delete selectedTags[dim.id];
+            commit();
+            toast('大标签已删除', { ic: 'trash' });
+          });
+          host.querySelectorAll('[data-tag-remove]').forEach(b => b.onclick = () => {
+            const dim = autoTagDims().find(d => d.id === b.dataset.dim);
+            if (!dim) return;
+            const [removed] = dim.options.splice(Number(b.dataset.tagRemove), 1);
+            commit();
+            toast(`已删除标签「${removed || ''}」`, { ic: 'trash' });
+          });
+          host.querySelectorAll('[data-add-tags]').forEach(b => b.onclick = () => addTags(b.dataset.addTags));
+          host.querySelector('#autoTagAddGroup').onclick = addDim;
+        };
+        refresh();
+        a.el.querySelector('#autoTagDone').onclick = () => a.close();
+      },
+    });
+  }
+
   function openResultEdit(i) {
     const r = result[i];
     openSheet({
@@ -719,16 +872,17 @@ export function AutoCardsView(root, ctx) {
   async function generateCardsNow() {
     loading = true; error = ''; result = []; resultAt = 0; draw();
     try {
+      pruneSelectedTags();
       const tags = {};
-      AUTO_DIMS.forEach(dim => {
+      for (const dim of autoTagDims()) {
         if (mode === 'auto') {
           const pool = ['无', ...dim.options];
-          tags[dim.key] = [pool[Math.floor(Math.random() * pool.length)]];
+          tags[dim.name] = [pool[Math.floor(Math.random() * pool.length)]];
         } else {
-          const list = selectedTags[dim.key];
-          tags[dim.key] = list.length ? list : ['无'];
+          const list = selectedTags[dim.id] || [];
+          tags[dim.name] = list.length ? [...list] : ['无'];
         }
-      });
+      }
       usedTags = JSON.parse(JSON.stringify(tags));
       const out = await createCards({ tags, prompt, count: 5, mode });
       result = (out.cards || []).map(text => ({ text, selected: true, groupId: selectedGroup || null }));
@@ -791,7 +945,10 @@ export function AutoCardsView(root, ctx) {
       <header class="appbar">
         <button class="icon-btn flat" id="btnBack">${icon('back')}</button>
         <div class="appbar-title grow">${resultView ? '生成结果' : (failureView ? '生成未完成' : '自动创造字卡')}</div>
-        <button class="v2-top-link" id="autoPromptTop">提示词</button>
+        <div class="v2-top-links">
+          <button class="v2-top-link" id="autoTagsTop">标签</button>
+          <button class="v2-top-link" id="autoPromptTop">提示词</button>
+        </div>
       </header>
       ${resultView || failureView ? '' : `<div class="v2-seg v2-auto-tabs"><button data-mode="manual" class="${mode === 'manual' ? 'on' : ''}">手动</button><button data-mode="auto" class="${mode === 'auto' ? 'on' : ''}">自动</button><button data-mode="history" class="${mode === 'history' ? 'on' : ''}">历史记录</button></div>`}
       <div class="v2-auto-scroll page-body pad" id="autoScroll"></div>
@@ -802,9 +959,16 @@ export function AutoCardsView(root, ctx) {
       if (error) { error = ''; draw(); return; }
       back('/cards');
     };
+    const topLinks = root.querySelector('.v2-top-links');
+    const topTags = root.querySelector('#autoTagsTop');
     const topPrompt = root.querySelector('#autoPromptTop');
+    if (topLinks) topLinks.hidden = resultView || failureView || (mode === 'history' && !history.length);
+    if (topTags) {
+      topTags.hidden = mode === 'history';
+      topTags.onclick = () => openTagManager();
+    }
     if (topPrompt) {
-      topPrompt.hidden = resultView || failureView || (mode === 'history' && !history.length);
+      topPrompt.hidden = mode === 'history' && !history.length;
       topPrompt.textContent = mode === 'history' ? (histManage ? '完成' : '管理') : '提示词';
       topPrompt.onclick = () => {
         if (mode === 'history') { histManage = !histManage; draw(); }
@@ -893,7 +1057,8 @@ export function AutoCardsView(root, ctx) {
           const card = addCard(r.text.trim(), 'ai', 'main', true, { groupId: r.groupId || null });
           return { cardId: card?.id || null, text: r.text.trim(), groupId: r.groupId || null, at: Date.now() };
         });
-        const batch = { id: uid('auto'), at: Date.now(), mode, tags: JSON.parse(JSON.stringify(mode === 'auto' ? usedTags : selectedTags)), prompt, count: result.length, filled: picked.length, items, groupIds: [...new Set(picked.map(r => r.groupId || ''))] };
+        const batchTags = mode === 'auto' && Object.keys(usedTags || {}).length ? usedTags : selectedLabels();
+        const batch = { id: uid('auto'), at: Date.now(), mode, tags: JSON.parse(JSON.stringify(batchTags)), prompt, count: result.length, filled: picked.length, items, groupIds: [...new Set(picked.map(r => r.groupId || ''))] };
         db.data.ai.autoHistory.unshift(batch); save();
         result = []; resultAt = 0; error = ''; draw();
         toast(`已填入 ${picked.length} 条字卡`, { ic: 'check' });
@@ -901,7 +1066,7 @@ export function AutoCardsView(root, ctx) {
       return;
     }
     if (failureView) {
-      const tags = Object.keys(usedTags || {}).length ? usedTags : selectedTags;
+      const tags = Object.keys(usedTags || {}).length ? usedTags : selectedLabels();
       box.innerHTML = `<div class="v2-generate-fail">
         <div class="v2-generate-fail-ico">${icon('fileText')}<i></i></div>
         <h2>这次没有生成成功</h2>
@@ -918,23 +1083,31 @@ export function AutoCardsView(root, ctx) {
     const intro = mode === 'manual'
       ? '每个大标签可不选、单选或多选；「无」表示不限制这个维度。'
       : '自动模式：系统会从每个大标签下随机抽取 1 个小标签，「无」也会参与；你只需要填写提示词。';
+    const dims = autoTagDims();
     box.innerHTML = `<div class="v2-auto-intro">${intro}</div>
-      ${AUTO_DIMS.map(dim => `<div class="v2-auto-dim ${mode === 'auto' ? 'readonly' : ''}"><div class="v2-auto-dim-head"><b>${dim.key}</b><span>${mode === 'auto' ? `系统随机 · 抽取池 ${dim.options.length + 1} 个` : `已选 ${selectedTags[dim.key].length} 个`}</span></div>${mode === 'auto'
-        ? `<div class="v2-auto-chips readonly">${['无', ...dim.options].map(opt => `<button class="on" disabled>${opt}</button>`).join('')}</div>`
-        : tagChips(dim, selectedTags[dim.key], 'manual')}</div>`).join('')}
+      ${dims.length ? dims.map(dim => `<div class="v2-auto-dim ${mode === 'auto' ? 'readonly' : ''}" data-dim="${esc(dim.id)}"><div class="v2-auto-dim-head"><b>${esc(dim.name)}</b><span>${mode === 'auto' ? `系统随机 · 抽取池 ${dim.options.length + 1} 个` : `已选 ${(selectedTags[dim.id] || []).length} 个`}</span></div>${mode === 'auto'
+        ? `<div class="v2-auto-chips readonly">${['无', ...dim.options].map(opt => `<button class="on" disabled>${esc(opt)}</button>`).join('')}</div>`
+        : tagChips(dim, selectedTags[dim.id] || [], 'manual')}</div>`).join('') : `<div class="v2-auto-tag-empty">还没有大标签。点击右上角「标签」添加条件组和标签。</div>`}
       <button class="v2-auto-prompt-row" id="openPromptRow">${icon('fileText')}<span><b>字卡情绪提示词</b><small>${esc(prompt || '填写字卡的情绪与人设要求')}</small></span>${icon('right')}</button>
       <div class="v2-auto-footnote">标签可自由组合，生成后再修改和分组</div>
       ${error ? `<div class="v2-error-box">${icon('alert')} ${esc(error)}</div>` : ''}
       <button class="btn green block" id="autoGen" ${loading ? 'disabled' : ''}>${loading ? '正在生成…' : `生成 5 条字卡`}</button>`;
-    box.querySelectorAll('.v2-auto-dim').forEach((el, idx) => {
-      const dim = AUTO_DIMS[idx];
+    box.querySelectorAll('.v2-auto-dim').forEach(el => {
       el.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => {
+        const dim = dims.find(d => d.id === el.dataset.dim);
+        if (!dim) return;
         const opt = b.dataset.opt;
+        const list = selectedTags[dim.id] || [];
         if (opt === '无') {
           if (mode === 'auto') return;
-          selectedTags[dim.key] = [];
-        } else if (selectedTags[dim.key].includes(opt)) selectedTags[dim.key] = selectedTags[dim.key].filter(x => x !== opt);
-        else selectedTags[dim.key].push(opt);
+          delete selectedTags[dim.id];
+        } else if (list.includes(opt)) {
+          const next = list.filter(x => x !== opt);
+          if (next.length) selectedTags[dim.id] = next;
+          else delete selectedTags[dim.id];
+        } else {
+          selectedTags[dim.id] = [...list, opt];
+        }
         draw();
       });
     });

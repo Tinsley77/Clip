@@ -914,6 +914,45 @@
       }
     }
   }
+  var AUTO_TAG_DEFAULTS = [
+    { id: "mood", name: "\u5FC3\u60C5", options: ["\u5F00\u5FC3", "\u96BE\u8FC7", "\u601D\u5FF5", "\u5E73\u9759"] },
+    { id: "place", name: "\u5730\u70B9", options: ["\u5BB6\u91CC", "\u516C\u53F8", "\u5496\u5561\u5385", "\u6C99\u53D1"] },
+    { id: "length", name: "\u5B57\u6570", options: ["10 \u5B57\u4EE5\u5185", "20 \u5B57\u4EE5\u5185", "30 \u5B57\u4EE5\u5185"] }
+  ];
+  function defaultAutoTagDims() {
+    return AUTO_TAG_DEFAULTS.map((d) => ({ id: d.id, name: d.name, options: [...d.options] }));
+  }
+  function normalizeAutoTagDims(value) {
+    if (!Array.isArray(value)) return defaultAutoTagDims();
+    const out = [];
+    const names = /* @__PURE__ */ new Set();
+    const ids = /* @__PURE__ */ new Set();
+    for (const raw of value) {
+      if (!raw || typeof raw !== "object") continue;
+      const name = String(raw.name || "").trim();
+      const nameKey = normalizeStrict(name);
+      if (!name || !nameKey || names.has(nameKey)) continue;
+      let id = String(raw.id || "").trim();
+      if (!id || ids.has(id)) id = uid("tag");
+      ids.add(id);
+      names.add(nameKey);
+      const options = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const item of Array.isArray(raw.options) ? raw.options : []) {
+        const text = String(item || "").trim();
+        const textKey = normalizeStrict(text);
+        if (!text || !textKey || textKey === "\u65E0" || seen.has(textKey)) continue;
+        seen.add(textKey);
+        options.push(text);
+      }
+      out.push({ id, name, options });
+    }
+    return out;
+  }
+  function autoTagDims() {
+    if (!db.data || !db.data.ai || !Array.isArray(db.data.ai.autoTagDims)) return defaultAutoTagDims();
+    return db.data.ai.autoTagDims;
+  }
   function seedAi(roles) {
     const profiles = {
       r_adao: "\u4F60\u662F\u963F\u5C9B\uFF0C\u8BED\u6C14\u6E29\u548C\u3001\u771F\u8BDA\uFF0C\u50CF\u719F\u6089\u7684\u4EBA\u5728\u8BA4\u771F\u56DE\u5E94\u3002\u4FDD\u7559\u4E00\u70B9\u751F\u6D3B\u611F\u548C\u7275\u6302\uFF0C\u4E0D\u4F7F\u7528\u673A\u68B0\u5BA2\u670D\u8BED\u6C14\uFF0C\u4E0D\u523B\u610F\u717D\u60C5\u3002\u5C0A\u91CD\u7528\u6237\u7684\u8868\u8FBE\u8282\u594F\uFF0C\u4E0D\u8FDE\u7EED\u8FFD\u95EE\uFF0C\u4E0D\u66FF\u7528\u6237\u505A\u51B3\u5B9A\u3002",
@@ -943,17 +982,49 @@
       tokenUsage: [],
       failures: [],
       autoHistory: [],
+      autoTagDims: defaultAutoTagDims(),
       cardPrompt: "\u8BED\u6C14\u6E29\u548C\u3001\u771F\u8BDA\uFF0C\u50CF TA \u5728\u8BA4\u771F\u56DE\u5E94\u7528\u6237\u3002\u4FDD\u7559\u4E00\u70B9\u751F\u6D3B\u611F\u548C\u7275\u6302\uFF0C\u4E0D\u4F7F\u7528\u673A\u68B0\u5BA2\u670D\u8BED\u6C14\uFF0C\u4E0D\u523B\u610F\u717D\u60C5\u3002"
     };
+  }
+  function normalizeChatTime(value) {
+    const m = String(value || "").match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return "";
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return "";
+    return `${String(h).padStart(2, "0")}:${m[2]}`;
+  }
+  function normalizeChatProactivePlans(value) {
+    if (!Array.isArray(value)) return [];
+    const out = [];
+    const ids = /* @__PURE__ */ new Set();
+    for (const raw of value) {
+      if (!raw || typeof raw !== "object") continue;
+      const start2 = normalizeChatTime(raw.start);
+      const end = normalizeChatTime(raw.end);
+      if (!start2 || !end || start2 >= end) continue;
+      let id = String(raw.id || "").trim();
+      if (!id || ids.has(id)) id = uid("pp");
+      ids.add(id);
+      out.push({
+        id,
+        name: String(raw.name || "").trim().slice(0, 12),
+        start: start2,
+        end,
+        lastFiredDate: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.lastFiredDate || "")) ? raw.lastFiredDate : ""
+      });
+      if (out.length >= 3) break;
+    }
+    return out;
   }
   function seedData() {
     const now2 = /* @__PURE__ */ new Date();
     const today = ymd(now2);
     const activeRoleId = "r_adao";
     const roles = [
-      { id: "r_adao", name: "\u963F\u5C9B", emoji: "\u{1F33F}", color: "#8ED125", nicknames: ["\u5C9B\u5C9B", "\u963F\u5C9B\u540C\u5B66", "\u5C9B\u8001\u5E08"], statusCardId: "", createdAt: ago(420, 10, 0) },
-      { id: "r_xiaodao", name: "\u5C0F\u5C9B", emoji: "\u{1F34A}", color: "#F5A623", nicknames: ["\u5C0F\u5C9B"], statusCardId: "", createdAt: ago(300, 15, 20) },
-      { id: "r_azhou", name: "\u963F\u663C", emoji: "\u2600\uFE0F", color: "#EDA43C", nicknames: ["\u963F\u663C"], statusCardId: "", createdAt: ago(180, 9, 30) }
+      { id: "r_adao", name: "\u963F\u5C9B", emoji: "\u{1F33F}", color: "#8ED125", nicknames: ["\u5C9B\u5C9B", "\u963F\u5C9B\u540C\u5B66", "\u5C9B\u8001\u5E08"], statusCardId: "", statusAutoDate: "", createdAt: ago(420, 10, 0) },
+      { id: "r_xiaodao", name: "\u5C0F\u5C9B", emoji: "\u{1F34A}", color: "#F5A623", nicknames: ["\u5C0F\u5C9B"], statusCardId: "", statusAutoDate: "", createdAt: ago(300, 15, 20) },
+      { id: "r_azhou", name: "\u963F\u663C", emoji: "\u2600\uFE0F", color: "#EDA43C", nicknames: ["\u963F\u663C"], statusCardId: "", statusAutoDate: "", createdAt: ago(180, 9, 30) }
     ];
     const profile = { name: "\u6797\u6CAB", emoji: "\u{1F319}", color: "#6f8fc9", nicknames: ["\u6CAB\u6CAB"] };
     return {
@@ -987,6 +1058,10 @@
           readNoReply: true,
           typing: true,
           callIncoming: true,
+          emojiMixEnabled: true,
+          proactive: false,
+          proactiveInterval: 300,
+          proactivePlans: [],
           replyCount: "random",
           cardMin: 1,
           cardMax: 2,
@@ -1028,6 +1103,7 @@
       avatar: r.avatar || "",
       nicknames: Array.isArray(r.nicknames) ? r.nicknames : [],
       statusCardId: statusFallback,
+      statusAutoDate: "",
       createdAt: r.createdAt || nowMs()
     }));
     if (!roles.length) roles.push(...base.roles);
@@ -1133,6 +1209,10 @@
         readNoReply: oldChat.readNoReply !== false,
         typing: oldChat.typing !== false,
         callIncoming: oldChat.callIncoming !== false,
+        emojiMixEnabled: oldChat.emojiMixEnabled !== false,
+        proactive: false,
+        proactiveInterval: 300,
+        proactivePlans: [],
         replyCount: ["1", "2", "3", "random"].includes(String(oldChat.replyCount)) ? String(oldChat.replyCount) : "random",
         cardMin: clamp(Number(oldChat.cardMin) || 1, 1, 6),
         cardMax: clamp(Number(oldChat.cardMax) || 2, 1, 6),
@@ -1219,6 +1299,9 @@
   function normalizeLoaded(d) {
     d.version = 20;
     d.roles = Array.isArray(d.roles) ? d.roles : [];
+    d.roles.forEach((r) => {
+      if (r && typeof r.statusAutoDate !== "string") r.statusAutoDate = "";
+    });
     d.messages = Array.isArray(d.messages) ? d.messages : [];
     d.letters = Array.isArray(d.letters) ? d.letters : [];
     d.collections = Array.isArray(d.collections) ? d.collections : [];
@@ -1237,7 +1320,11 @@
     d.settings = d.settings || {};
     const legacyChat = d.settings.chat && typeof d.settings.chat === "object" ? d.settings.chat : {};
     const needWaitScale = legacyChat.waitUnit !== "s";
-    d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: "text", readNoReply: true, typing: true, callIncoming: true, replyCount: "random", cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: "s" }, ...legacyChat };
+    d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: "text", readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true, proactive: false, proactiveInterval: 300, proactivePlans: [], replyCount: "random", cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: "s" }, ...legacyChat };
+    d.settings.chat.emojiMixEnabled = d.settings.chat.emojiMixEnabled !== false;
+    d.settings.chat.proactive = d.settings.chat.proactive === true;
+    d.settings.chat.proactiveInterval = clamp(Number(d.settings.chat.proactiveInterval) || 300, 1, 7200);
+    d.settings.chat.proactivePlans = normalizeChatProactivePlans(d.settings.chat.proactivePlans);
     if (needWaitScale) {
       const lo = Number(legacyChat.waitMin);
       const hi = Number(legacyChat.waitMax);
@@ -1283,6 +1370,7 @@
     d.ai.tokenUsage = Array.isArray(d.ai.tokenUsage) ? d.ai.tokenUsage : [];
     d.ai.failures = Array.isArray(d.ai.failures) ? d.ai.failures : [];
     d.ai.autoHistory = Array.isArray(d.ai.autoHistory) ? d.ai.autoHistory : [];
+    d.ai.autoTagDims = Array.isArray(d.ai.autoTagDims) ? normalizeAutoTagDims(d.ai.autoTagDims) : defaultAutoTagDims();
     d.board = d.board || { entries: [], meta: {} };
     d.board.entries = Array.isArray(d.board.entries) ? d.board.entries : [];
     d.board.meta = d.board.meta || {};
@@ -2328,7 +2416,7 @@ ${close}`;
     const body = String(m.text || "").replace(/\{target\}/g, m.from === "me" ? role.name : "\u4F60").replace(/\{ta\}/g, role.name).replace(/\{me\}/g, db.data.profile.name);
     return m.from === "me" ? `\uFF08\u6211${body}\uFF09` : `\uFF08${role.name}${body}\uFF09`;
   }
-  function buildChatMessages(roleId, msg, replyCount) {
+  function buildChatMessages(roleId, msg, replyCount, { proactive = false } = {}) {
     const role = roleById(roleId);
     const profile = db.data.profile;
     const aiRole = db.data.ai.roles?.[roleId] || {};
@@ -2336,17 +2424,17 @@ ${close}`;
     const memoryText = memories.map((m) => `- ${m.type || ""}\uFF1A${m.text}`).join("\n");
     const nicknames = (role.nicknames || []).join("\u3001");
     const userNick = (profile.nicknames || []).join("\u3001");
+    const list = db.data.messages.filter((m) => m.roleId === roleId && m.kind !== "system").sort((a, b) => a.at - b.at).slice(-20);
     const system = [
       aiRole.personaPrompt || `\u4F60\u662F${role.name}\u3002`,
       `\u4F60\u53EB ${role.name}${nicknames ? "\uFF0C\u7528\u6237\u4E5F\u53EF\u80FD\u53EB\u4F60\uFF1A" + nicknames : ""}\u3002`,
       `\u7528\u6237\u53EB ${profile.name}${userNick ? "\uFF0C\u5C0F\u540D/\u7231\u79F0\uFF1A" + userNick : ""}\u3002`,
       memoryText ? `\u4F60\u8BB0\u5F97\u8FD9\u4E9B\u957F\u671F\u4FE1\u606F\uFF1A
 ${memoryText}` : "",
-      `\u8BF7\u4FDD\u6301${role.name}\u7684\u53E3\u543B\uFF0C\u56DE\u5E94\u7528\u6237\u5F53\u524D\u8FD9\u6761\u6D88\u606F\u3002`,
+      proactive ? `\u8BF7\u4FDD\u6301${role.name}\u7684\u53E3\u543B\uFF0C\u73B0\u5728\u6CA1\u6709\u65B0\u7684\u7528\u6237\u6D88\u606F\uFF0C\u8BF7\u6839\u636E\u6700\u8FD1\u7684\u804A\u5929\u4E3B\u52A8\u53D1\u6D88\u606F\u7ED9\u7528\u6237\uFF0C\u53EF\u4EE5\u5EF6\u7EED\u4E4B\u524D\u7684\u8BDD\u9898\u3001\u5173\u5FC3\u65E5\u5E38\u3001\u5206\u4EAB\u4E00\u4EF6\u5C0F\u4E8B\u6216\u81EA\u7136\u5F00\u542F\u65B0\u8BDD\u9898\u3002\u4E0D\u8981\u5047\u88C5\u7528\u6237\u521A\u8BF4\u4E86\u4EC0\u4E48\uFF0C\u4E0D\u8981\u91CD\u590D\u6700\u8FD1\u8BF4\u8FC7\u7684\u8BDD\u3002${list.length ? "" : "\u6700\u8FD1\u8FD8\u6CA1\u6709\u804A\u5929\u8BB0\u5F55\uFF0C\u8BF7\u4E3B\u52A8\u5411\u7528\u6237\u6253\u4E2A\u62DB\u547C\u3002"}` : `\u8BF7\u4FDD\u6301${role.name}\u7684\u53E3\u543B\uFF0C\u56DE\u5E94\u7528\u6237\u5F53\u524D\u8FD9\u6761\u6D88\u606F\u3002`,
       `\u8FD9\u6B21\u8981\u56DE ${replyCount} \u6761\u6D88\u606F\uFF0C\u53EA\u8F93\u51FA JSON\uFF1A{"messages":["\u7B2C\u4E00\u6761","\u7B2C\u4E8C\u6761"]}\u3002\u4E0D\u8981 Markdown\uFF0C\u4E0D\u8981\u89E3\u91CA\uFF1B\u6BCF\u6761\u77ED\u4E00\u70B9\uFF0C\u50CF\u771F\u5B9E\u804A\u5929\u3002`
     ].filter(Boolean).join("\n\n");
     const history2 = [];
-    const list = db.data.messages.filter((m) => m.roleId === roleId && m.kind !== "system").sort((a, b) => a.at - b.at).slice(-20);
     list.forEach((m) => {
       if (m.kind === "action") {
         history2.push({ role: m.from === "me" ? "user" : "assistant", content: actionHistoryText(m, role) });
@@ -2358,7 +2446,7 @@ ${memoryText}` : "",
     });
     const quote = msg?.quoteId ? getMessage(msg.quoteId) : null;
     if (quote) history2.push({ role: "system", content: `\u7528\u6237\u5F15\u7528\u4E86\u4E4B\u524D\u7684\u8BDD\uFF1A${quote.text || ""}` });
-    if (msg?.kind !== "action" && !history2.some((x) => x.role === "user" && x.content === (msg?.kind === "image" ? "\uFF08\u53D1\u4E86\u4E00\u5F20\u7167\u7247\uFF09" : msg?.text || ""))) {
+    if (!proactive && msg?.kind !== "action" && !history2.some((x) => x.role === "user" && x.content === (msg?.kind === "image" ? "\uFF08\u53D1\u4E86\u4E00\u5F20\u7167\u7247\uFF09" : msg?.text || ""))) {
       history2.push({ role: "user", content: msg?.kind === "image" ? "\uFF08\u53D1\u4E86\u4E00\u5F20\u7167\u7247\uFF09" : msg?.text || "\u2026" });
     }
     const messages = [{ role: "system", content: system }, ...history2];
@@ -2416,6 +2504,52 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     } catch (e) {
     }
   }
+  function decoratePartnerReply(text) {
+    const st = db.data.settings.chat;
+    const stickerPool = stickerCards().filter((c) => c.image);
+    const emojiPool = emojiCards().filter((c) => String(c.text || "").trim());
+    const shouldSticker = stickerPool.length > 0 && Math.random() < 0.2;
+    const shouldEmoji = emojiPool.length > 0 && Math.random() < 0.2;
+    let finalText = text;
+    let separateEmoji = null;
+    if (shouldEmoji) {
+      const emoji = pick(emojiPool).text;
+      if (st.emojiMixEnabled !== false) {
+        finalText = Math.random() < 0.5 ? `${emoji} ${finalText}` : `${finalText} ${emoji}`;
+      } else {
+        separateEmoji = emoji;
+      }
+    }
+    const sticker = shouldSticker ? pick(stickerPool) : null;
+    return { text: finalText, separateEmoji, sticker };
+  }
+  function addPartnerReplyExtras(roleId, deco, baseAt, meta) {
+    if (deco.separateEmoji) {
+      const emojiMsg = addMessage({ roleId, from: "ta", kind: "emoji", text: deco.separateEmoji, at: baseAt + 1, status: null, read: true, meta });
+      emitMsg(emojiMsg);
+    }
+    if (deco.sticker) {
+      const stickerMsg = addMessage({ roleId, from: "ta", kind: "sticker", text: deco.sticker.text || "\u8868\u60C5\u5305", image: deco.sticker.image, at: baseAt + 2, status: null, read: true, meta });
+      emitMsg(stickerMsg);
+    }
+  }
+  function pushCardReplyMessages(roleId, job, meta = null) {
+    const count = clamp(Number(job.payload.replyCount) || 1, 1, 3);
+    let sent = 0;
+    for (let i = 0; i < count; i++) {
+      const n = randInt(clamp(Number(job.payload.cardMin) || 1, 1, 6), clamp(Number(job.payload.cardMax) || 2, 1, 6));
+      const text = cardText(n);
+      if (!text) continue;
+      const deco = decoratePartnerReply(text);
+      const at = now() + i * randInt(400, 1e3);
+      const ta = addMessage({ roleId, from: "ta", text: deco.text, at, status: null, read: true, meta });
+      emitMsg(ta);
+      addPartnerReplyExtras(roleId, deco, at, meta);
+      addWordBank(roleId, text);
+      sent++;
+    }
+    return sent;
+  }
   async function processChatJob(job) {
     const roleId = job.roleId;
     const role = roleById(roleId);
@@ -2425,6 +2559,14 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       return;
     }
     const msg = getMessage(job.payload.messageId);
+    const proactive = !!job.payload.proactive;
+    const messageMeta = proactive ? { proactive: true, planId: job.payload.planId || null } : null;
+    if (proactive && !db.data.settings.chat.proactive) {
+      job.status = "done";
+      job.doneAt = now();
+      save();
+      return;
+    }
     const runId = uid("run");
     job.runId = runId;
     processingRoles.add(roleId);
@@ -2432,8 +2574,11 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     job.status = "running";
     save();
     updateTyping();
+    let mode = job.payload.mode === "cards" ? "cards" : "ai";
+    let ready = null;
+    let aiTried = false;
     try {
-      if (Math.random() < 0.03) {
+      if (!proactive && Math.random() < 0.03) {
         const pokeCards = actionCards();
         if (pokeCards.length) {
           const poke = pick(pokeCards);
@@ -2446,8 +2591,6 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           return;
         }
       }
-      let mode = job.payload.mode === "cards" ? "cards" : "ai";
-      let ready = null;
       if (mode === "ai") {
         ready = chatConfigReady();
         if (!ready.ok) {
@@ -2458,20 +2601,24 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       }
       if (mode === "cards") {
         if (!mainCards().length) {
+          if (proactive) {
+            job.status = "done";
+            job.doneAt = now();
+            save();
+            return;
+          }
           const ev = addSystemEvent(roleId, "no_cards", { reason: "\u65E0\u5B57\u5361 \xB7 \u4E3B\u5B57\u5361\u4E3A\u7A7A\u6216\u5168\u90E8\u4E0D\u53EF\u7528" });
           emitMsg(ev);
           save();
           job.status = "failed";
           return;
         }
-        const count = clamp(Number(job.payload.replyCount) || 1, 1, 3);
-        for (let i = 0; i < count; i++) {
-          const n = randInt(clamp(Number(job.payload.cardMin) || 1, 1, 6), clamp(Number(job.payload.cardMax) || 2, 1, 6));
-          const text = cardText(n);
-          if (!text) continue;
-          const ta = addMessage({ roleId, from: "ta", text, at: now() + i * randInt(400, 1e3), status: null, read: true });
-          emitMsg(ta);
-          addWordBank(roleId, text);
+        const sent = pushCardReplyMessages(roleId, job, messageMeta);
+        if (proactive && !sent) {
+          job.status = "done";
+          job.doneAt = now();
+          save();
+          return;
         }
         if (job.payload.retryOf) updateFailure(job.payload.retryOf, { status: "resolved", resolvedAt: now() });
         job.status = "done";
@@ -2479,8 +2626,9 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         save();
         return;
       }
-      const messages = buildChatMessages(roleId, msg, job.payload.replyCount);
+      const messages = buildChatMessages(roleId, msg, job.payload.replyCount, { proactive });
       const aiRole = db.data.ai.roles?.[roleId] || {};
+      aiTried = true;
       const res = await chatCompletion({
         baseUrl: ready.baseUrl,
         apiKey: ready.apiKey,
@@ -2492,9 +2640,18 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       const replies = extractReplies(res.content, clamp(Number(job.payload.replyCount) || 1, 1, 3));
       if (!replies.length) throw new AiError("\u6A21\u578B\u6CA1\u6709\u751F\u6210\u6709\u6548\u56DE\u590D", { detail: res.content.slice(0, 300), code: "EMPTY" });
       if (job.runId !== runId) return;
+      if (proactive && !db.data.settings.chat.proactive) {
+        job.status = "done";
+        job.doneAt = now();
+        save();
+        return;
+      }
       replies.forEach((text, i) => {
-        const ta = addMessage({ roleId, from: "ta", text, at: now() + i * randInt(400, 900), status: null, read: true });
+        const deco = decoratePartnerReply(text);
+        const at = now() + i * randInt(400, 900);
+        const ta = addMessage({ roleId, from: "ta", text: deco.text, at, status: null, read: true, meta: messageMeta });
         emitMsg(ta);
+        addPartnerReplyExtras(roleId, deco, at, messageMeta);
       });
       if (res.usage.input || res.usage.output) {
         recordUsage({ roleId, model: ready.model, input: res.usage.input, output: res.usage.output, turns: 1, kind: "chat" });
@@ -2506,9 +2663,30 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       save();
     } catch (e) {
       if (job.runId !== runId) return;
+      if (proactive) {
+        if (!db.data.settings.chat.proactive) {
+          job.status = "done";
+          job.doneAt = now();
+          save();
+          return;
+        }
+        if (aiTried && mainCards().length) {
+          const sent = pushCardReplyMessages(roleId, job, messageMeta);
+          if (sent) {
+            job.status = "done";
+            job.doneAt = now();
+            save();
+            return;
+          }
+        }
+        job.status = "done";
+        job.doneAt = now();
+        save();
+        return;
+      }
       const reason = failReason(e);
-      const ready = chatConfigReady();
-      createChatFailure(roleId, msg, reason, e instanceof AiError ? e.detail || "" : String(e?.message || e), ready.model || "", job.payload);
+      const ready2 = chatConfigReady();
+      createChatFailure(roleId, msg, reason, e instanceof AiError ? e.detail || "" : String(e?.message || e), ready2.model || "", job.payload);
       job.status = "failed";
       job.doneAt = now();
       save();
@@ -2540,14 +2718,28 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     job.doneAt = now();
     processingRoles.delete(job.roleId);
     activeJobs.delete(job.id);
-    createChatFailure(
-      job.roleId,
-      getMessage(job.payload?.messageId),
-      CHAT_FAILURE_REASONS.TIMEOUT,
-      `\u5904\u7406\u8D85\u8FC7 ${Math.round(JOB_HARD_TIMEOUT / 1e3)} \u79D2\u4ECD\u672A\u8FD4\u56DE`,
-      "",
-      job.payload
-    );
+    if (job.payload?.proactive) {
+      if (db.data.settings.chat.proactive && mainCards().length) {
+        db.data.jobs.push({
+          id: uid("job"),
+          type: "chat_reply",
+          roleId: job.roleId,
+          dueAt: now() + 300,
+          status: "pending",
+          createdAt: now(),
+          payload: { ...job.payload || {}, mode: "cards", proactive: true, retryOf: null }
+        });
+      }
+    } else {
+      createChatFailure(
+        job.roleId,
+        getMessage(job.payload?.messageId),
+        CHAT_FAILURE_REASONS.TIMEOUT,
+        `\u5904\u7406\u8D85\u8FC7 ${Math.round(JOB_HARD_TIMEOUT / 1e3)} \u79D2\u4ECD\u672A\u8FD4\u56DE`,
+        "",
+        job.payload
+      );
+    }
     save();
     updateTyping();
   }
@@ -2622,6 +2814,20 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     });
     if (changed) save();
   }
+  function autoUpdateRoleStatus(roleId, date) {
+    const role = roleById(roleId);
+    if (!role || role.statusAutoDate && role.statusAutoDate >= date) return null;
+    role.statusAutoDate = date;
+    const pool = wordCards("status").filter((c) => String(c.text || "").trim());
+    if (!pool.length) {
+      save();
+      return null;
+    }
+    const card = pick(pool);
+    setRoleStatus(roleId, card.id);
+    bus.emit("role:status", role);
+    return card;
+  }
   function processBoardJob(job) {
     const roleId = job.roleId;
     const role = roleById(roleId);
@@ -2642,6 +2848,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         return;
       }
     }
+    const date = p.date || ymd(/* @__PURE__ */ new Date());
+    if (job.type === "board_daily") autoUpdateRoleStatus(roleId, date);
     if (!mainCards().length) {
       job.status = "failed";
       return;
@@ -2652,7 +2860,6 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       job.status = "failed";
       return;
     }
-    const date = p.date || ymd(/* @__PURE__ */ new Date());
     const time = p.source === "daily" ? String(st.dailyTime || "21:30") : hm(new Date(job.dueAt || Date.now()));
     const entry = addBoardEntry({
       roleId,
@@ -2775,6 +2982,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     lastBoardEnsure = 0;
     ensureBoardJobs(true);
     ensureLetterJobs();
+    ensureChatProactiveJobs();
     save();
     tick();
   }
@@ -2790,6 +2998,139 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     ensureLetterJobs();
     save();
     tick();
+  }
+  function chatProactiveIntervalMs() {
+    return clamp(Number(db.data.settings.chat.proactiveInterval) || 300, 1, 7200) * 1e3;
+  }
+  function chatProactiveTime(v) {
+    const m = String(v || "").match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return -1;
+    const h = Number(m[1]), min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return -1;
+    return h * 60 + min;
+  }
+  function validChatProactivePlans() {
+    return (Array.isArray(db.data.settings.chat.proactivePlans) ? db.data.settings.chat.proactivePlans : []).filter((p) => {
+      if (!p || typeof p !== "object") return false;
+      const start2 = chatProactiveTime(p.start), end = chatProactiveTime(p.end);
+      return start2 >= 0 && end > start2;
+    });
+  }
+  function dueChatProactivePlan(planList, nowMs2) {
+    if (!planList.length) return null;
+    const d = new Date(nowMs2);
+    const day = ymd(d);
+    const minutes = d.getHours() * 60 + d.getMinutes();
+    return planList.find((p) => {
+      if (p.lastFiredDate === day) return false;
+      const start2 = chatProactiveTime(p.start), end = chatProactiveTime(p.end);
+      return minutes >= start2 && minutes < end;
+    }) || null;
+  }
+  function chatProactiveSourceMode() {
+    if (db.data.ai.chat.enabled) {
+      if (chatConfigReady().ok) return "ai";
+      refreshAiConfigReminder();
+    }
+    return "cards";
+  }
+  function chatProactiveSourceAvailable(mode) {
+    return mode === "ai" || mainCards().length > 0;
+  }
+  function hasProactiveChatPending() {
+    return db.data.jobs.some((j) => j.type === "chat_reply" && j.payload?.proactive && (j.status === "pending" || j.status === "running"));
+  }
+  function addProactiveChatReplyJob(roleId, mode, planId = null) {
+    const st = db.data.settings.chat;
+    const job = {
+      id: uid("job"),
+      type: "chat_reply",
+      roleId,
+      dueAt: now() + 200,
+      status: "pending",
+      createdAt: now(),
+      payload: {
+        messageId: null,
+        proactive: true,
+        planId: planId || null,
+        mode,
+        replyCount: resolveReplyCount(st.replyCount),
+        cardMin: clamp(Number(st.cardMin) || 1, 1, 6),
+        cardMax: clamp(Number(st.cardMax) || 2, 1, 6),
+        waitSeconds: 0,
+        quoteId: null
+      }
+    };
+    addJob(job);
+    save();
+    bus.emit("job:new", job);
+    return job;
+  }
+  function addChatProactiveCheck() {
+    const job = {
+      id: uid("job"),
+      type: "chat_proactive_check",
+      roleId: db.data.activeRoleId || null,
+      dueAt: now() + chatProactiveIntervalMs(),
+      status: "pending",
+      createdAt: now(),
+      payload: {}
+    };
+    addJob(job);
+    save();
+    return job;
+  }
+  function ensureChatProactiveJobs() {
+    const st = db.data.settings.chat;
+    if (!st.proactive) {
+      const before = db.data.jobs.length;
+      db.data.jobs = db.data.jobs.filter((j) => !(j.type === "chat_proactive_check" && j.status === "pending" || j.type === "chat_reply" && j.status === "pending" && j.payload?.proactive));
+      if (db.data.jobs.length !== before) save();
+      return;
+    }
+    if (db.data.jobs.some((j) => j.type === "chat_proactive_check" && (j.status === "pending" || j.status === "running"))) return;
+    addChatProactiveCheck();
+  }
+  function refreshChatProactiveJobs() {
+    const st = db.data.settings.chat;
+    db.data.jobs = db.data.jobs.filter((j) => !(j.type === "chat_proactive_check" && j.status === "pending"));
+    if (!st.proactive) {
+      db.data.jobs = db.data.jobs.filter((j) => !(j.type === "chat_reply" && j.status === "pending" && j.payload?.proactive));
+      save();
+    } else {
+      ensureChatProactiveJobs();
+    }
+    tick();
+  }
+  function processChatProactiveCheck(job) {
+    const st = db.data.settings.chat;
+    try {
+      if (st.proactive) {
+        const role = activeRole();
+        if (role && !hasProactiveChatPending()) {
+          const plans = validChatProactivePlans();
+          if (plans.length) {
+            const plan = dueChatProactivePlan(plans, now());
+            if (plan) {
+              const mode = chatProactiveSourceMode();
+              if (chatProactiveSourceAvailable(mode)) {
+                addProactiveChatReplyJob(role.id, mode, plan.id);
+                plan.lastFiredDate = ymd(/* @__PURE__ */ new Date());
+                save();
+              }
+            }
+          } else if (Math.random() < 0.03) {
+            const mode = chatProactiveSourceMode();
+            if (chatProactiveSourceAvailable(mode)) addProactiveChatReplyJob(role.id, mode, null);
+          }
+        }
+      }
+    } finally {
+      job.status = "done";
+      job.doneAt = now();
+      if (st.proactive) addChatProactiveCheck();
+      save();
+    }
   }
   function updateTyping() {
     const enabled = db.data?.settings?.chat?.typing !== false;
@@ -2809,6 +3150,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       if (job.type === "board_daily" || job.type === "board_plan") processBoardJob(job);
       else if (job.type === "letter_reply") deliverReplyLetter(job);
       else if (job.type === "letter_proactive") deliverProactiveLetter(job);
+      else if (job.type === "chat_proactive_check") processChatProactiveCheck(job);
       else job.status = "done";
     } catch (e) {
       console.warn("job error", job.type, e);
@@ -2841,6 +3183,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     try {
       ensureBoardJobs();
       ensureLetterJobs();
+      ensureChatProactiveJobs();
       updateTyping();
       const due = db.data.jobs.filter((j) => j.status === "pending" && j.dueAt <= now()).sort((a, b) => a.dueAt - b.dueAt).slice(0, 20);
       for (const job of due) {
@@ -2873,6 +3216,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     }
     ensureBoardJobs(true);
     ensureLetterJobs();
+    ensureChatProactiveJobs();
     updateTyping();
     tick();
     timer = setInterval(() => {
@@ -4972,6 +5316,11 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     offs.push(bus.on("ai:toggle", () => {
       renderList({ keepScroll: true });
     }));
+    offs.push(bus.on("role:status", (r) => {
+      if (!r || r.id !== role.id) return;
+      const el = root.querySelector(".v2-chat-status");
+      if (el) el.innerHTML = `<span class="v2-status-dot"></span>${esc(statusText(role))}`;
+    }));
     function flushMissedMessages() {
       if (document.hidden) return;
       if (messageFingerprint() === lastMessageFp) return;
@@ -6941,8 +7290,12 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     root.querySelector("#btnAdd").onclick = () => cardAddSheet({ cat, onDone: draw });
     root.querySelector("#goAuto").onclick = () => go("/cards/auto");
     root.querySelector("#goBatch").onclick = () => go("/cards/batch");
+    const offStatus = bus.on("role:status", (r) => {
+      if (r && r.id === role.id && cat === "status") draw();
+    });
     draw();
     return () => {
+      offStatus();
     };
   }
   var GROUP_COLORS = ["#8ED125", "#F5C94E", "#F5A623", "#FF7A7A", "#6E9BFF", "#B58CFF", "#F49AC1", "#2E2E2E"];
@@ -7120,27 +7473,41 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       }
     });
   }
-  var AUTO_DIMS = [
-    { key: "\u5FC3\u60C5", options: ["\u5F00\u5FC3", "\u96BE\u8FC7", "\u601D\u5FF5", "\u5E73\u9759"] },
-    { key: "\u5730\u70B9", options: ["\u5BB6\u91CC", "\u516C\u53F8", "\u5496\u5561\u5385", "\u6C99\u53D1"] },
-    { key: "\u5B57\u6570", options: ["10 \u5B57\u4EE5\u5185", "20 \u5B57\u4EE5\u5185", "30 \u5B57\u4EE5\u5185"] }
-  ];
   function tagChips(dim, selected, mode = "manual") {
     return `<div class="v2-auto-chips">${["\u65E0", ...dim.options].map((opt) => {
       let on = false;
       if (opt === "\u65E0") on = mode === "manual" && !selected.length;
       else on = selected.includes(opt);
-      return `<button class="${on ? "on" : ""}" data-opt="${esc(opt)}">${opt}</button>`;
+      return `<button class="${on ? "on" : ""}" data-opt="${esc(opt)}">${esc(opt)}</button>`;
     }).join("")}</div>`;
   }
   function AutoCardsView(root, ctx) {
     const role = activeRole();
     let mode = ctx.path.endsWith("/history") ? "history" : ["manual", "auto", "history"].includes(ctx.query.tab) ? ctx.query.tab : "manual";
-    const selectedTags = {
-      \u5FC3\u60C5: mode === "auto" ? ["\u5F00\u5FC3", "\u601D\u5FF5"] : [],
-      \u5730\u70B9: mode === "auto" ? ["\u5BB6\u91CC", "\u5496\u5561\u5385"] : [],
-      \u5B57\u6570: mode === "auto" ? ["20 \u5B57\u4EE5\u5185"] : []
-    };
+    const selectedTags = /* @__PURE__ */ Object.create(null);
+    function pruneSelectedTags() {
+      const dims = autoTagDims();
+      const byId = new Map(dims.map((d) => [d.id, d]));
+      for (const id of Object.keys(selectedTags)) {
+        const dim = byId.get(id);
+        if (!dim) {
+          delete selectedTags[id];
+          continue;
+        }
+        const allowed = new Set(dim.options);
+        const kept = (selectedTags[id] || []).filter((x) => allowed.has(x));
+        if (kept.length) selectedTags[id] = kept;
+        else delete selectedTags[id];
+      }
+    }
+    function selectedLabels() {
+      const labels = {};
+      for (const dim of autoTagDims()) {
+        const picked = selectedTags[dim.id] || [];
+        labels[dim.name] = picked.length ? [...picked] : ["\u65E0"];
+      }
+      return labels;
+    }
     let prompt = db.data.ai.cardPrompt || "";
     let result = [];
     let resultAt = 0;
@@ -7221,6 +7588,184 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
               toast("\u5DF2\u4FDD\u5B58\u9ED8\u8BA4\u63D0\u793A\u8BCD", { ic: "check" });
             });
           };
+        }
+      });
+    }
+    function openTagManager() {
+      if (!Array.isArray(db.data.ai.autoTagDims)) db.data.ai.autoTagDims = autoTagDims();
+      pruneSelectedTags();
+      const managerHtml = () => {
+        const dims = autoTagDims();
+        return `<div class="v2-auto-tag-manager">
+        <div class="v2-auto-default-note">${icon("fileText")}<div><b>\u6807\u7B7E\u8D1F\u8D23\u5185\u5BB9\u6761\u4EF6</b><span>\u6BCF\u4E2A\u5927\u6807\u7B7E\u662F\u4E00\u7EC4\u6761\u4EF6\uFF1B\u81EA\u52A8\u6A21\u5F0F\u6BCF\u7EC4\u968F\u673A\u62BD 1 \u4E2A\u5C0F\u6807\u7B7E\uFF0C\u6CA1\u6709\u5C0F\u6807\u7B7E\u65F6\u62BD\u5230\u300C\u65E0\u300D\u3002</span></div></div>
+        ${dims.length ? dims.map((dim) => `<section class="v2-auto-tag-group" data-dim="${esc(dim.id)}">
+          <header class="v2-auto-tag-head">
+            <div><b>${esc(dim.name)}</b><span>\u62BD\u53D6\u6C60 ${dim.options.length + 1} \u9879</span></div>
+            <div class="v2-auto-tag-ops">
+              <button data-tag-rename="${esc(dim.id)}" aria-label="\u91CD\u547D\u540D\u5927\u6807\u7B7E">${icon("edit")}</button>
+              <button data-tag-delete-group="${esc(dim.id)}" aria-label="\u5220\u9664\u5927\u6807\u7B7E">${icon("trash")}</button>
+            </div>
+          </header>
+          <div class="v2-auto-chips v2-auto-tag-chips">
+            <span class="v2-auto-tag-chip default">\u65E0</span>
+            ${dim.options.map((opt, i) => `<span class="v2-auto-tag-chip">${esc(opt)}<button data-tag-remove="${i}" data-dim="${esc(dim.id)}" aria-label="\u5220\u9664\u6807\u7B7E ${esc(opt)}">${icon("close")}</button></span>`).join("")}
+          </div>
+          <button class="v2-auto-add-tag" data-add-tags="${esc(dim.id)}">${icon("plus")}\u6DFB\u52A0\u6807\u7B7E</button>
+        </section>`).join("") : `<div class="v2-auto-tag-empty">\u8FD8\u6CA1\u6709\u5927\u6807\u7B7E\u3002\u70B9\u51FB\u4E0B\u65B9\u6309\u94AE\u521B\u5EFA\u7B2C\u4E00\u7EC4\uFF0C\u518D\u6DFB\u52A0\u5C0F\u6807\u7B7E\u3002</div>`}
+        <button class="btn block v2-auto-tag-addgroup" id="autoTagAddGroup">${icon("plus")}\u65B0\u589E\u5927\u6807\u7B7E</button>
+      </div>`;
+      };
+      openSheet({
+        title: "\u81EA\u52A8\u521B\u9020\u6807\u7B7E",
+        className: "v2-auto-tag-sheet",
+        body: '<div id="autoTagManager"></div>',
+        footer: `<button class="btn green block" id="autoTagDone">\u5B8C\u6210</button>`,
+        onMount(a) {
+          const host = a.body.querySelector("#autoTagManager");
+          const commit = () => {
+            save();
+            pruneSelectedTags();
+            refresh();
+            draw();
+          };
+          const refresh = () => {
+            host.innerHTML = managerHtml();
+            bind();
+          };
+          const addTags = (id) => {
+            const dim = autoTagDims().find((d) => d.id === id);
+            if (!dim) return;
+            openSheet({
+              title: `\u6DFB\u52A0\u6807\u7B7E \xB7 ${esc(dim.name)}`,
+              body: `<p class="v2-edit-hint" style="margin:0 0 12px">\u6BCF\u884C\u4E00\u6761\uFF1B\u7A7A\u884C\u3001\u91CD\u590D\u6807\u7B7E\u548C\u5185\u7F6E\u300C\u65E0\u300D\u4F1A\u81EA\u52A8\u8DF3\u8FC7\u3002</p>
+              <div class="v2-edit-field" style="margin:0"><div class="v2-field-head"><span>\u5C0F\u6807\u7B7E</span><span>\u6BCF\u884C\u4E00\u6761</span></div><textarea class="textarea v2-add-textarea" id="autoTagBatchInput" placeholder="\u4F8B\u5982\uFF1A
+\u52A0\u73ED
+\u65C5\u884C"></textarea></div>`,
+              footer: `<button class="btn" id="autoTagBatchCancel">\u53D6\u6D88</button><button class="btn green" id="autoTagBatchSave" style="flex:1;margin-left:8px">\u6DFB\u52A0\u6807\u7B7E</button>`,
+              onMount(b) {
+                const ta = b.body.querySelector("#autoTagBatchInput");
+                ta.focus();
+                b.el.querySelector("#autoTagBatchCancel").onclick = () => b.close();
+                b.el.querySelector("#autoTagBatchSave").onclick = () => {
+                  const seen = new Set(dim.options.map(normalizeStrict));
+                  const lines = String(ta.value || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+                  let added = 0;
+                  for (const line of lines) {
+                    const key = normalizeStrict(line);
+                    if (!key || key === "\u65E0" || seen.has(key)) continue;
+                    seen.add(key);
+                    dim.options.push(line);
+                    added++;
+                  }
+                  if (!added) {
+                    toast("\u6CA1\u6709\u53EF\u6DFB\u52A0\u7684\u65B0\u6807\u7B7E", { ic: "info" });
+                    return;
+                  }
+                  b.close(() => {
+                    commit();
+                    toast(`\u5DF2\u6DFB\u52A0 ${added} \u4E2A\u6807\u7B7E`, { ic: "check" });
+                  });
+                };
+              }
+            });
+          };
+          const renameDim = (id) => {
+            const dim = autoTagDims().find((d) => d.id === id);
+            if (!dim) return;
+            openSheet({
+              title: "\u91CD\u547D\u540D\u5927\u6807\u7B7E",
+              body: `<div class="v2-edit-field" style="margin:0"><div class="v2-field-head"><span>\u5927\u6807\u7B7E\u540D\u79F0</span><span>\u6700\u591A 12 \u5B57</span></div><input class="input" id="autoTagDimName" maxlength="12" value="${esc(dim.name)}" placeholder="\u586B\u5199\u5927\u6807\u7B7E\u540D\u79F0"></div>`,
+              footer: `<button class="btn" id="autoTagDimCancel">\u53D6\u6D88</button><button class="btn green" id="autoTagDimSave" style="flex:1;margin-left:8px">\u4FDD\u5B58\u4FEE\u6539</button>`,
+              onMount(b) {
+                const input = b.body.querySelector("#autoTagDimName");
+                const saveRename = () => {
+                  const name = input.value.trim();
+                  if (!name) {
+                    toast("\u5148\u586B\u5199\u5927\u6807\u7B7E\u540D\u79F0", { ic: "info", ms: 2e3 });
+                    return;
+                  }
+                  if (autoTagDims().some((d) => d.id !== id && normalizeStrict(d.name) === normalizeStrict(name))) {
+                    toast("\u5DF2\u7ECF\u6709\u540C\u540D\u7684\u5927\u6807\u7B7E", { ic: "info" });
+                    return;
+                  }
+                  dim.name = name;
+                  b.close(() => {
+                    commit();
+                    toast("\u5927\u6807\u7B7E\u5DF2\u91CD\u547D\u540D", { ic: "check" });
+                  });
+                };
+                input.addEventListener("keydown", (e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    saveRename();
+                  }
+                });
+                input.focus();
+                b.el.querySelector("#autoTagDimCancel").onclick = () => b.close();
+                b.el.querySelector("#autoTagDimSave").onclick = saveRename;
+              }
+            });
+          };
+          const addDim = () => {
+            openSheet({
+              title: "\u65B0\u589E\u5927\u6807\u7B7E",
+              body: `<p class="v2-edit-hint" style="margin:0 0 12px">\u5927\u6807\u7B7E\u662F\u4E00\u7EC4\u5185\u5BB9\u6761\u4EF6\uFF1B\u65B0\u5EFA\u540E\u518D\u4E3A\u5B83\u6DFB\u52A0\u5C0F\u6807\u7B7E\u3002</p>
+              <div class="v2-edit-field" style="margin:0"><div class="v2-field-head"><span>\u5927\u6807\u7B7E\u540D\u79F0</span><span>\u6700\u591A 12 \u5B57</span></div><input class="input" id="autoTagNewDim" maxlength="12" placeholder="\u4F8B\u5982\uFF1A\u8BDD\u9898"></div>`,
+              footer: `<button class="btn" id="autoTagNewCancel">\u53D6\u6D88</button><button class="btn green" id="autoTagNewSave" style="flex:1;margin-left:8px">\u521B\u5EFA\u5927\u6807\u7B7E</button>`,
+              onMount(b) {
+                const input = b.body.querySelector("#autoTagNewDim");
+                const create = () => {
+                  const name = input.value.trim();
+                  if (!name) {
+                    toast("\u5148\u586B\u5199\u5927\u6807\u7B7E\u540D\u79F0", { ic: "info" });
+                    return;
+                  }
+                  if (autoTagDims().some((d) => normalizeStrict(d.name) === normalizeStrict(name))) {
+                    toast("\u5DF2\u7ECF\u6709\u540C\u540D\u7684\u5927\u6807\u7B7E", { ic: "info" });
+                    return;
+                  }
+                  db.data.ai.autoTagDims.push({ id: uid("tag"), name, options: [] });
+                  b.close(() => {
+                    commit();
+                    toast("\u5927\u6807\u7B7E\u5DF2\u521B\u5EFA", { ic: "check" });
+                  });
+                };
+                input.addEventListener("keydown", (e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    create();
+                  }
+                });
+                input.focus();
+                b.el.querySelector("#autoTagNewCancel").onclick = () => b.close();
+                b.el.querySelector("#autoTagNewSave").onclick = create;
+              }
+            });
+          };
+          const bind = () => {
+            host.querySelectorAll("[data-tag-rename]").forEach((b) => b.onclick = () => renameDim(b.dataset.tagRename));
+            host.querySelectorAll("[data-tag-delete-group]").forEach((b) => b.onclick = async () => {
+              const dim = autoTagDims().find((d) => d.id === b.dataset.tagDeleteGroup);
+              if (!dim) return;
+              const ok = await confirmDialog({ title: `\u5220\u9664\u300C${dim.name}\u300D\uFF1F`, text: "\u8FD9\u4E2A\u6761\u4EF6\u7EC4\u548C\u5176\u4E2D\u7684\u5C0F\u6807\u7B7E\u4F1A\u88AB\u5220\u9664\uFF1B\u5DF2\u6709\u5B57\u5361\u3001\u751F\u6210\u7ED3\u679C\u548C\u5386\u53F2\u8BB0\u5F55\u4E0D\u53D7\u5F71\u54CD\u3002", ok: "\u5220\u9664\u5927\u6807\u7B7E", danger: true });
+              if (!ok) return;
+              db.data.ai.autoTagDims = autoTagDims().filter((d) => d.id !== dim.id);
+              delete selectedTags[dim.id];
+              commit();
+              toast("\u5927\u6807\u7B7E\u5DF2\u5220\u9664", { ic: "trash" });
+            });
+            host.querySelectorAll("[data-tag-remove]").forEach((b) => b.onclick = () => {
+              const dim = autoTagDims().find((d) => d.id === b.dataset.dim);
+              if (!dim) return;
+              const [removed] = dim.options.splice(Number(b.dataset.tagRemove), 1);
+              commit();
+              toast(`\u5DF2\u5220\u9664\u6807\u7B7E\u300C${removed || ""}\u300D`, { ic: "trash" });
+            });
+            host.querySelectorAll("[data-add-tags]").forEach((b) => b.onclick = () => addTags(b.dataset.addTags));
+            host.querySelector("#autoTagAddGroup").onclick = addDim;
+          };
+          refresh();
+          a.el.querySelector("#autoTagDone").onclick = () => a.close();
         }
       });
     }
@@ -7310,16 +7855,17 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       resultAt = 0;
       draw();
       try {
+        pruneSelectedTags();
         const tags = {};
-        AUTO_DIMS.forEach((dim) => {
+        for (const dim of autoTagDims()) {
           if (mode === "auto") {
             const pool = ["\u65E0", ...dim.options];
-            tags[dim.key] = [pool[Math.floor(Math.random() * pool.length)]];
+            tags[dim.name] = [pool[Math.floor(Math.random() * pool.length)]];
           } else {
-            const list = selectedTags[dim.key];
-            tags[dim.key] = list.length ? list : ["\u65E0"];
+            const list = selectedTags[dim.id] || [];
+            tags[dim.name] = list.length ? [...list] : ["\u65E0"];
           }
-        });
+        }
         usedTags = JSON.parse(JSON.stringify(tags));
         const out = await createCards({ tags, prompt, count: 5, mode });
         result = (out.cards || []).map((text) => ({ text, selected: true, groupId: selectedGroup || null }));
@@ -7381,7 +7927,10 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       <header class="appbar">
         <button class="icon-btn flat" id="btnBack">${icon("back")}</button>
         <div class="appbar-title grow">${resultView ? "\u751F\u6210\u7ED3\u679C" : failureView ? "\u751F\u6210\u672A\u5B8C\u6210" : "\u81EA\u52A8\u521B\u9020\u5B57\u5361"}</div>
-        <button class="v2-top-link" id="autoPromptTop">\u63D0\u793A\u8BCD</button>
+        <div class="v2-top-links">
+          <button class="v2-top-link" id="autoTagsTop">\u6807\u7B7E</button>
+          <button class="v2-top-link" id="autoPromptTop">\u63D0\u793A\u8BCD</button>
+        </div>
       </header>
       ${resultView || failureView ? "" : `<div class="v2-seg v2-auto-tabs"><button data-mode="manual" class="${mode === "manual" ? "on" : ""}">\u624B\u52A8</button><button data-mode="auto" class="${mode === "auto" ? "on" : ""}">\u81EA\u52A8</button><button data-mode="history" class="${mode === "history" ? "on" : ""}">\u5386\u53F2\u8BB0\u5F55</button></div>`}
       <div class="v2-auto-scroll page-body pad" id="autoScroll"></div>
@@ -7402,9 +7951,16 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         }
         back("/cards");
       };
+      const topLinks = root.querySelector(".v2-top-links");
+      const topTags = root.querySelector("#autoTagsTop");
       const topPrompt = root.querySelector("#autoPromptTop");
+      if (topLinks) topLinks.hidden = resultView || failureView || mode === "history" && !history2.length;
+      if (topTags) {
+        topTags.hidden = mode === "history";
+        topTags.onclick = () => openTagManager();
+      }
       if (topPrompt) {
-        topPrompt.hidden = resultView || failureView || mode === "history" && !history2.length;
+        topPrompt.hidden = mode === "history" && !history2.length;
         topPrompt.textContent = mode === "history" ? histManage ? "\u5B8C\u6210" : "\u7BA1\u7406" : "\u63D0\u793A\u8BCD";
         topPrompt.onclick = () => {
           if (mode === "history") {
@@ -7530,7 +8086,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             const card = addCard(r.text.trim(), "ai", "main", true, { groupId: r.groupId || null });
             return { cardId: card?.id || null, text: r.text.trim(), groupId: r.groupId || null, at: Date.now() };
           });
-          const batch = { id: uid("auto"), at: Date.now(), mode, tags: JSON.parse(JSON.stringify(mode === "auto" ? usedTags : selectedTags)), prompt, count: result.length, filled: picked.length, items, groupIds: [...new Set(picked.map((r) => r.groupId || ""))] };
+          const batchTags = mode === "auto" && Object.keys(usedTags || {}).length ? usedTags : selectedLabels();
+          const batch = { id: uid("auto"), at: Date.now(), mode, tags: JSON.parse(JSON.stringify(batchTags)), prompt, count: result.length, filled: picked.length, items, groupIds: [...new Set(picked.map((r) => r.groupId || ""))] };
           db.data.ai.autoHistory.unshift(batch);
           save();
           result = [];
@@ -7542,7 +8099,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         return;
       }
       if (failureView) {
-        const tags = Object.keys(usedTags || {}).length ? usedTags : selectedTags;
+        const tags = Object.keys(usedTags || {}).length ? usedTags : selectedLabels();
         box.innerHTML = `<div class="v2-generate-fail">
         <div class="v2-generate-fail-ico">${icon("fileText")}<i></i></div>
         <h2>\u8FD9\u6B21\u6CA1\u6709\u751F\u6210\u6210\u529F</h2>
@@ -7557,21 +8114,29 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         return;
       }
       const intro = mode === "manual" ? "\u6BCF\u4E2A\u5927\u6807\u7B7E\u53EF\u4E0D\u9009\u3001\u5355\u9009\u6216\u591A\u9009\uFF1B\u300C\u65E0\u300D\u8868\u793A\u4E0D\u9650\u5236\u8FD9\u4E2A\u7EF4\u5EA6\u3002" : "\u81EA\u52A8\u6A21\u5F0F\uFF1A\u7CFB\u7EDF\u4F1A\u4ECE\u6BCF\u4E2A\u5927\u6807\u7B7E\u4E0B\u968F\u673A\u62BD\u53D6 1 \u4E2A\u5C0F\u6807\u7B7E\uFF0C\u300C\u65E0\u300D\u4E5F\u4F1A\u53C2\u4E0E\uFF1B\u4F60\u53EA\u9700\u8981\u586B\u5199\u63D0\u793A\u8BCD\u3002";
+      const dims = autoTagDims();
       box.innerHTML = `<div class="v2-auto-intro">${intro}</div>
-      ${AUTO_DIMS.map((dim) => `<div class="v2-auto-dim ${mode === "auto" ? "readonly" : ""}"><div class="v2-auto-dim-head"><b>${dim.key}</b><span>${mode === "auto" ? `\u7CFB\u7EDF\u968F\u673A \xB7 \u62BD\u53D6\u6C60 ${dim.options.length + 1} \u4E2A` : `\u5DF2\u9009 ${selectedTags[dim.key].length} \u4E2A`}</span></div>${mode === "auto" ? `<div class="v2-auto-chips readonly">${["\u65E0", ...dim.options].map((opt) => `<button class="on" disabled>${opt}</button>`).join("")}</div>` : tagChips(dim, selectedTags[dim.key], "manual")}</div>`).join("")}
+      ${dims.length ? dims.map((dim) => `<div class="v2-auto-dim ${mode === "auto" ? "readonly" : ""}" data-dim="${esc(dim.id)}"><div class="v2-auto-dim-head"><b>${esc(dim.name)}</b><span>${mode === "auto" ? `\u7CFB\u7EDF\u968F\u673A \xB7 \u62BD\u53D6\u6C60 ${dim.options.length + 1} \u4E2A` : `\u5DF2\u9009 ${(selectedTags[dim.id] || []).length} \u4E2A`}</span></div>${mode === "auto" ? `<div class="v2-auto-chips readonly">${["\u65E0", ...dim.options].map((opt) => `<button class="on" disabled>${esc(opt)}</button>`).join("")}</div>` : tagChips(dim, selectedTags[dim.id] || [], "manual")}</div>`).join("") : `<div class="v2-auto-tag-empty">\u8FD8\u6CA1\u6709\u5927\u6807\u7B7E\u3002\u70B9\u51FB\u53F3\u4E0A\u89D2\u300C\u6807\u7B7E\u300D\u6DFB\u52A0\u6761\u4EF6\u7EC4\u548C\u6807\u7B7E\u3002</div>`}
       <button class="v2-auto-prompt-row" id="openPromptRow">${icon("fileText")}<span><b>\u5B57\u5361\u60C5\u7EEA\u63D0\u793A\u8BCD</b><small>${esc(prompt || "\u586B\u5199\u5B57\u5361\u7684\u60C5\u7EEA\u4E0E\u4EBA\u8BBE\u8981\u6C42")}</small></span>${icon("right")}</button>
       <div class="v2-auto-footnote">\u6807\u7B7E\u53EF\u81EA\u7531\u7EC4\u5408\uFF0C\u751F\u6210\u540E\u518D\u4FEE\u6539\u548C\u5206\u7EC4</div>
       ${error ? `<div class="v2-error-box">${icon("alert")} ${esc(error)}</div>` : ""}
       <button class="btn green block" id="autoGen" ${loading ? "disabled" : ""}>${loading ? "\u6B63\u5728\u751F\u6210\u2026" : `\u751F\u6210 5 \u6761\u5B57\u5361`}</button>`;
-      box.querySelectorAll(".v2-auto-dim").forEach((el, idx) => {
-        const dim = AUTO_DIMS[idx];
+      box.querySelectorAll(".v2-auto-dim").forEach((el) => {
         el.querySelectorAll("[data-opt]").forEach((b) => b.onclick = () => {
+          const dim = dims.find((d) => d.id === el.dataset.dim);
+          if (!dim) return;
           const opt = b.dataset.opt;
+          const list = selectedTags[dim.id] || [];
           if (opt === "\u65E0") {
             if (mode === "auto") return;
-            selectedTags[dim.key] = [];
-          } else if (selectedTags[dim.key].includes(opt)) selectedTags[dim.key] = selectedTags[dim.key].filter((x) => x !== opt);
-          else selectedTags[dim.key].push(opt);
+            delete selectedTags[dim.id];
+          } else if (list.includes(opt)) {
+            const next = list.filter((x) => x !== opt);
+            if (next.length) selectedTags[dim.id] = next;
+            else delete selectedTags[dim.id];
+          } else {
+            selectedTags[dim.id] = [...list, opt];
+          }
           draw();
         });
       });
@@ -8786,6 +9351,12 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     const h = n / 3600;
     return `${h % 1 === 0 ? h : h.toFixed(1)}\u5C0F\u65F6`;
   }
+  function fmtProactiveInterval(v) {
+    const n = Math.max(1, Math.round(Number(v) || 1));
+    if (n < 60) return `${n}\u79D2`;
+    const m = Math.floor(n / 60), s = n % 60;
+    return s ? `${m}\u5206${s}\u79D2` : `${m}\u5206\u949F`;
+  }
   function dualRange({ key, min, max, value, unit, title, sub, fmt }) {
     const f = fmt === "wait" ? fmtWait : ((v) => String(v));
     const [a, b] = value;
@@ -8812,8 +9383,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     root.querySelector("#btnHelp").onclick = () => openSheet({
       title: "\u804A\u5929\u8BBE\u7F6E\u600E\u4E48\u7406\u89E3",
       body: `<div class="v2-help-text">
-      <p><b>\u6D88\u606F\u9875</b>\uFF1A\u5373\u65F6\u804A\u5929\u3002\u6BCF\u6761\u7528\u6237\u6D88\u606F\u72EC\u7ACB\u89E6\u53D1\u56DE\u590D\uFF1BAI \u5F00\u542F\u65F6\u56DE\u590D\u6570\u91CF\u3001\u7B49\u5F85\u533A\u95F4\u751F\u6548\uFF0C\u5355\u6761\u5B57\u5361\u6570\u91CF\u4E0D\u751F\u6548\u3002</p>
-      <p><b>\u7559\u8A00\u677F</b>\uFF1A\u6BCF\u5929\u56FA\u5B9A 1 \u6761\uFF0C\u989D\u5916\u8BA1\u5212\u662F\u53EF\u589E\u52A0\u7684\u5F02\u6B65\u7559\u8A00\uFF1B\u6BCF\u6761\u7559\u8A00\u72EC\u7ACB\u62BD\u4E3B\u5B57\u5361\u3002</p>
+      <p><b>\u6D88\u606F\u9875</b>\uFF1A\u5373\u65F6\u804A\u5929\u3002\u6BCF\u6761\u7528\u6237\u6D88\u606F\u72EC\u7ACB\u89E6\u53D1\u56DE\u590D\uFF1BAI \u5F00\u542F\u65F6\u56DE\u590D\u6570\u91CF\u3001\u7B49\u5F85\u533A\u95F4\u751F\u6548\uFF0C\u5355\u6761\u5B57\u5361\u6570\u91CF\u4E0D\u751F\u6548\u3002\u5BF9\u65B9\u6BCF\u6761\u6587\u672C\u56DE\u590D\u72EC\u7ACB\u6709 20% \u6982\u7387\u9644\u5E26\u8868\u60C5\u5305\u300120% \u6982\u7387\u9644\u5E26 Emoji\uFF1B\u8868\u60C5\u6DF7\u5165\u5F00\u542F\u65F6 Emoji \u4E0E\u6587\u5B57\u540C\u6761\u53D1\u9001\uFF0C\u5173\u95ED\u5219\u5355\u72EC\u53D1\u9001\u3002\u4E3B\u52A8\u56DE\u590D\u6309\u56FA\u5B9A\u95F4\u9694\u68C0\u67E5\uFF1B\u6CA1\u6709\u6709\u6548\u8BA1\u5212\u65F6\u6BCF\u6B21\u6709 3% \u6982\u7387\u89E6\u53D1\uFF0C\u8BBE\u7F6E\u8BA1\u5212\u540E\u4EC5\u5728\u8BA1\u5212\u65F6\u6BB5\u5185\u9996\u6B21\u68C0\u67E5 100% \u89E6\u53D1\uFF0C\u6BCF\u6761\u8BA1\u5212\u6BCF\u5929\u4E00\u6B21\uFF1B\u4EC5\u53D1\u9001\u7ED9\u5F53\u524D\u5BF9\u8BDD\u89D2\u8272\u3002</p>
+      <p><b>\u7559\u8A00\u677F</b>\uFF1A\u6BCF\u5929\u56FA\u5B9A 1 \u6761\uFF0C\u989D\u5916\u8BA1\u5212\u662F\u53EF\u589E\u52A0\u7684\u5F02\u6B65\u7559\u8A00\uFF1B\u6BCF\u6761\u7559\u8A00\u72EC\u7ACB\u62BD\u4E3B\u5B57\u5361\u3002\u5230\u9ED8\u8BA4\u53D1\u9001\u65F6\u95F4\u65F6\uFF0C\u4E5F\u4F1A\u4E3A\u6BCF\u4E2A\u89D2\u8272\u968F\u673A\u5207\u6362\u4E00\u6B21\u5BF9\u65B9\u72B6\u6001\u3002</p>
       <p><b>\u4FE1\u5C01</b>\uFF1A\u5B8C\u6210\u5373\u5BC4\u51FA\uFF1B\u56DE\u4FE1\u7B49\u5F85\u4ECE\u7528\u6237\u5BC4\u51FA\u540E\u5F00\u59CB\uFF1B\u4E3B\u52A8\u5199\u4FE1\u4E0E\u56DE\u4FE1\u7B49\u5F85\u4E92\u4E0D\u66FF\u4EE3\u3002</p>
       <p>\u6ED1\u5757\u7684\u603B\u533A\u95F4\u7531\u7528\u6237\u8BBE\u7F6E\uFF1B\u5F53\u524D\u663E\u793A\u7684\u662F\u533A\u95F4\u5185\u7684\u793A\u4F8B\u503C\u3002</p>
     </div>`
@@ -8833,6 +9404,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-sub-choice"><span>\u56DE\u6267\u6837\u5F0F</span><div class="v2-seg"><button data-style="text" class="${st.receiptStyle === "text" ? "on" : ""}">\u6587\u5B57</button><button data-style="icon" class="${st.receiptStyle === "icon" ? "on" : ""}">\u56FE\u5F62</button></div></div>
         ${toggleRow("\u5DF2\u8BFB\u4E0D\u56DE", "", st.readNoReply, "readNoReply")}
         ${toggleRow("\u6B63\u5728\u8F93\u5165", "", st.typing, "typing")}
+        ${toggleRow("\u8868\u60C5\u6DF7\u5165\u6D88\u606F", "\u5F00\u542F\u540E\u5BF9\u65B9\u7684\u8868\u60C5\u4F1A\u4E0E\u6587\u5B57\u540C\u6761\u53D1\u9001\uFF1B\u5173\u95ED\u5219\u5355\u72EC\u53D1\u9001", st.emojiMixEnabled !== false, "emojiMixEnabled")}
         ${toggleRow("\u968F\u673A\u6765\u7535", "\u6BCF\u9694\u4E00\u6BB5\u65F6\u95F4\u6709\u6982\u7387\u4E3B\u52A8\u6765\u7535", st.callIncoming !== false, "callIncoming")}
       </div>
       <div class="v2-section-label">\u56DE\u590D\u8282\u594F <span>\u9488\u5BF9\u6BCF\u6B21\u89E6\u53D1</span></div>
@@ -8841,7 +9413,20 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-choice-row" style="margin-top:10px">${REPLY_OPTIONS.map(([v, n]) => `<button class="${String(st.replyCount) === v ? "on" : ""}" data-reply="${v}">${n}</button>`).join("")}</div>
         ${aiOn ? "" : dualRange({ key: "chatCard", min: 1, max: 6, value: [st.cardMin, st.cardMax], unit: "\u6761", title: "\u5355\u6761\u5B57\u5361\u62FC\u63A5\u6570\u91CF", sub: "" })}
         ${dualRange({ key: "chatWait", min: 1, max: 600, value: [st.waitMin, st.waitMax], unit: "\u79D2", title: "\u7B49\u5F85\u901F\u5EA6\u533A\u95F4", sub: "", fmt: "wait" })}
-      </div>`;
+      </div>
+      <div class="v2-section-label">\u4E3B\u52A8\u56DE\u590D <span>\u4EC5\u5F53\u524D\u5BF9\u8BDD</span></div>
+      <div class="v2-set-card">
+        ${toggleRow("\u4E3B\u52A8\u56DE\u590D", "\u5F00\u542F\u540E TA \u4F1A\u6309\u95F4\u9694\u4E3B\u52A8\u53D1\u6D88\u606F", st.proactive, "proactive")}
+        <div class="v2-range-card" id="chatProactiveIntervalCard">
+          <div class="v2-range-head"><div><b>\u4E3B\u52A8\u56DE\u590D\u95F4\u9694</b><span>\u56FA\u5B9A\u95F4\u9694\uFF0C\u6BCF\u6B21\u5230\u671F\u68C0\u67E5\u4E00\u6B21</span></div><em><span id="chatProactiveIntervalValue">${fmtProactiveInterval(st.proactiveInterval)}</span></em></div>
+          <div class="v2-range-values"><span>1\u79D2</span><span>120\u5206\u949F</span></div>
+          <div class="v2-range" id="chatProactiveRange"><input type="range" min="1" max="7200" step="1" value="${Math.min(7200, Math.max(1, Number(st.proactiveInterval) || 300))}" aria-label="\u4E3B\u52A8\u56DE\u590D\u95F4\u9694"><div class="v2-range-track"></div></div>
+        </div>
+        <div class="v2-plan-head"><span>\u5B9A\u65F6\u8BA1\u5212</span><span>${(st.proactivePlans || []).length} / 3</span></div>
+        ${(st.proactivePlans || []).length ? st.proactivePlans.map((p, i) => `<button class="v2-plan-row" data-chat-plan="${i}"><span class="v2-plan-main"><b>${esc(p.name || "\u4E3B\u52A8\u56DE\u590D\u8BA1\u5212")}</b><span>${esc(p.start)} \u2013 ${esc(p.end)}</span></span><span class="v2-plan-side"><span class="v2-plan-max">\u6BCF\u5929</span><span>\u65F6\u6BB5\u5185 100%</span></span></button>`).join("") : '<div class="v2-empty-line">\u8FD8\u6CA1\u6709\u8BA1\u5212\u3002\u6CA1\u6709\u8BA1\u5212\u65F6\u6309 3% \u6982\u7387\u968F\u673A\u89E6\u53D1\uFF1B\u6DFB\u52A0\u8BA1\u5212\u540E\u53EA\u5728\u8BA1\u5212\u65F6\u6BB5\u5185\u89E6\u53D1\u3002</div>'}
+        <button class="v2-add-plan" id="addChatProactivePlan" ${(st.proactivePlans || []).length >= 3 ? "disabled" : ""}>${icon("plus")}\u65B0\u5EFA\u8BA1\u5212</button>
+      </div>
+      <div class="v2-letter-note">\u6CA1\u6709\u6709\u6548\u8BA1\u5212\u65F6\uFF0C\u6BCF\u6B21\u95F4\u9694\u6709 3% \u6982\u7387\u89E6\u53D1\uFF1B\u8BBE\u7F6E\u8BA1\u5212\u540E\uFF0C\u4EC5\u5728\u8BA1\u5212\u65F6\u95F4\u6BB5\u5185\u9996\u6B21\u68C0\u67E5 100% \u89E6\u53D1\uFF0C\u6BCF\u6761\u8BA1\u5212\u6BCF\u5929\u4E00\u6B21\u3002\u8BA1\u5212\u6309\u5F53\u524D\u5BF9\u8BDD\u89D2\u8272\u53D1\u9001\u3002</div>`;
       bindMsg();
     }
     function bindMsg() {
@@ -8856,6 +9441,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           onSettingsChanged();
         }
         if (k === "callIncoming") refreshCallScheduler();
+        if (k === "proactive") refreshChatProactiveJobs();
       });
       body.querySelectorAll("[data-style]").forEach((b) => b.onclick = () => {
         st.receiptStyle = b.dataset.style;
@@ -8875,6 +9461,78 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         st.waitMin = a;
         st.waitMax = b;
       });
+      const proactiveRange = body.querySelector('#chatProactiveRange input[type="range"]');
+      if (proactiveRange) {
+        const label = body.querySelector("#chatProactiveIntervalValue");
+        const setValue = (value) => {
+          const v = Math.min(7200, Math.max(1, Math.round(Number(value) || 300)));
+          proactiveRange.value = String(v);
+          st.proactiveInterval = v;
+          save();
+          if (label) label.textContent = fmtProactiveInterval(v);
+        };
+        proactiveRange.addEventListener("input", () => setValue(proactiveRange.value));
+        proactiveRange.addEventListener("change", () => refreshChatProactiveJobs());
+        const wrap = proactiveRange.closest(".v2-range");
+        if (wrap) {
+          wrap.addEventListener("click", (e) => {
+            if (e.target.closest('input[type="range"]')) return;
+            const rect = wrap.getBoundingClientRect();
+            if (!rect.width) return;
+            const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+            setValue(1 + ratio * 7199);
+            refreshChatProactiveJobs();
+          });
+        }
+      }
+      body.querySelectorAll("[data-chat-plan]").forEach((b) => b.onclick = () => editChatProactivePlan(+b.dataset.chatPlan));
+      const add = body.querySelector("#addChatProactivePlan");
+      if (add) add.onclick = () => {
+        if ((st.proactivePlans || []).length >= 3) return;
+        editChatProactivePlan(-1);
+      };
+    }
+    function editChatProactivePlan(index) {
+      const st = db.data.settings.chat;
+      if (!Array.isArray(st.proactivePlans)) st.proactivePlans = [];
+      const existing = index >= 0 ? st.proactivePlans[index] : null;
+      const draft = existing ? { ...existing } : { name: "", start: "09:00", end: "10:00" };
+      openSheet({
+        title: existing ? "\u7F16\u8F91\u4E3B\u52A8\u56DE\u590D\u8BA1\u5212" : "\u65B0\u5EFA\u4E3B\u52A8\u56DE\u590D\u8BA1\u5212",
+        body: `<div class="v2-edit-field"><div class="v2-field-head"><span>\u8BA1\u5212\u540D\u79F0</span><span>\u6700\u591A 12 \u5B57</span></div><input class="input" id="chatPlanName" maxlength="12" value="${esc(draft.name)}" placeholder="\u4F8B\u5982\uFF1A\u5348\u95F4\u7A7A\u9699"></div>
+        <div class="v2-edit-field"><div class="v2-field-head"><span>\u6BCF\u5929\u65F6\u95F4\u6BB5</span><span>\u65F6\u6BB5\u5185\u9996\u6B21\u68C0\u67E5 100%</span></div><div class="v2-time-row"><input type="time" id="chatPlanStart" value="${esc(draft.start)}"><span>\u81F3</span><input type="time" id="chatPlanEnd" value="${esc(draft.end)}"></div></div>
+        <p class="v2-edit-hint">\u6CA1\u6709\u8BA1\u5212\u65F6\u6309 3% \u968F\u673A\u89E6\u53D1\uFF1B\u6709\u6709\u6548\u8BA1\u5212\u540E\u53EA\u5728\u8BA1\u5212\u65F6\u6BB5\u5185\u89E6\u53D1\u3002\u5B9E\u9645\u89E6\u53D1\u65F6\u523B\u4ECD\u53D7\u4E3B\u52A8\u56DE\u590D\u95F4\u9694\u5F71\u54CD\u3002</p>
+        <div class="form-actions" style="display:flex;gap:8px;margin-top:14px">${existing ? '<button class="btn danger" id="chatPlanDel">\u5220\u9664</button>' : '<button class="btn" id="chatPlanCancel">\u53D6\u6D88</button>'}<button class="btn primary" id="chatPlanSave" style="flex:1">${existing ? "\u4FDD\u5B58\u4FEE\u6539" : "\u521B\u5EFA\u8BA1\u5212"}</button></div>`,
+        onMount(a) {
+          a.body.querySelector("#chatPlanCancel")?.addEventListener("click", () => a.close());
+          a.body.querySelector("#chatPlanSave").onclick = () => {
+            const name = a.body.querySelector("#chatPlanName").value.trim() || "\u4E3B\u52A8\u56DE\u590D\u8BA1\u5212";
+            const start2 = a.body.querySelector("#chatPlanStart").value || "09:00";
+            const end = a.body.querySelector("#chatPlanEnd").value || "10:00";
+            if (start2 >= end) {
+              toast("\u7ED3\u675F\u65F6\u95F4\u8981\u665A\u4E8E\u5F00\u59CB\u65F6\u95F4", { ic: "info" });
+              return;
+            }
+            if (existing) Object.assign(existing, { name, start: start2, end });
+            else st.proactivePlans.push({ id: "pp" + Date.now(), name, start: start2, end, lastFiredDate: "" });
+            save();
+            a.close(() => {
+              refreshChatProactiveJobs();
+              drawMsg();
+            });
+            toast(existing ? "\u8BA1\u5212\u5DF2\u66F4\u65B0" : "\u8BA1\u5212\u5DF2\u6DFB\u52A0", { ic: "check" });
+          };
+          a.body.querySelector("#chatPlanDel")?.addEventListener("click", async () => {
+            if (!await confirmDialog({ title: "\u5220\u9664\u8FD9\u4E2A\u4E3B\u52A8\u56DE\u590D\u8BA1\u5212\uFF1F", text: "\u5220\u9664\u540E\u4E0D\u518D\u6309\u8FD9\u4E2A\u65F6\u6BB5\u53D1\u9001\u3002", ok: "\u5220\u9664", danger: true })) return;
+            st.proactivePlans.splice(index, 1);
+            save();
+            a.close(() => {
+              refreshChatProactiveJobs();
+              drawMsg();
+            });
+          });
+        }
+      });
     }
     function drawBoard() {
       const st = db.data.settings.board;
@@ -8883,6 +9541,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-read-row"><div><b>\u6BCF\u5929 1 \u6761</b></div><span class="tag green">\u9ED8\u8BA4</span></div>
         <div class="v2-read-row"><div><b>\u9ED8\u8BA4\u53D1\u9001\u65F6\u95F4</b></div><input type="time" id="boardDailyTime" value="${esc(st.dailyTime || "21:30")}"></div>
       </div>
+      <div class="v2-letter-note">\u6BCF\u5929\u5230\u8FBE\u9ED8\u8BA4\u53D1\u9001\u65F6\u95F4\u65F6\uFF0C\u4E5F\u4F1A\u4ECE\u300C\u5BF9\u65B9\u72B6\u6001\u300D\u91CC\u4E3A\u6BCF\u4E2A\u89D2\u8272\u968F\u673A\u62BD\u4E00\u4E2A\u53EF\u7528\u72B6\u6001\uFF1B\u6CA1\u6709\u53EF\u7528\u72B6\u6001\u65F6\u4FDD\u6301\u539F\u6837\u3002</div>
       <div class="v2-section-label">\u989D\u5916\u4E3B\u52A8\u53D1\u9001 <span>\u6700\u591A 3 \u4E2A\u8BA1\u5212</span></div>
       <div class="v2-set-card">
         ${toggleRow("\u4E3B\u52A8\u53D1\u9001", "\u5728\u6BCF\u65E5\u7559\u8A00\u4E4B\u5916\uFF0C\u6309\u8BA1\u5212\u989D\u5916\u53D1\u9001", st.proactiveExtra, "boardProactiveExtra")}
@@ -9804,17 +10463,47 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
   syncAppHeight();
   window.addEventListener("resize", syncAppHeight);
   window.addEventListener("orientationchange", syncAppHeight);
+  function waitForSplashImages() {
+    const imgs = Array.from(document.querySelectorAll("#bootSplash img"));
+    return Promise.all(imgs.map(img => {
+      if (img.complete) return Promise.resolve();
+      return new Promise(resolve => {
+        img.addEventListener("load", resolve, { once: true });
+        img.addEventListener("error", resolve, { once: true });
+      });
+    }));
+  }
+  function showBootError(message) {
+    const screen = document.getElementById("screen");
+    if (!screen) return;
+    screen.innerHTML = '<div style="padding:72px 28px;text-align:center"><h3 style="margin:0 0 8px;font-size:18px">加载失败</h3>'
+      + '<p style="margin:0 0 20px;font-size:14px;color:var(--ink-2)">' + message + "</p>"
+      + '<button type="button" id="bootRetry" class="btn primary">重新加载</button></div>';
+    const retry = document.getElementById("bootRetry");
+    if (retry) retry.addEventListener("click", () => location.reload());
+  }
+  function dismissBootSplash() {
+    if (typeof window.__removeBootSplash === "function") window.__removeBootSplash();
+  }
   (async function boot() {
     try {
       await dbReady;
     } catch (e) {
       console.error("\u6570\u636E\u52A0\u8F7D\u5931\u8D25", e);
+      showBootError("\u65E0\u6CD5\u8BFB\u53D6\u672C\u673A\u6570\u636E\uFF0C\u8BF7\u786E\u8BA4\u6D4F\u89C8\u5668\u5141\u8BB8\u5B58\u50A8\u540E\u91CD\u8BD5\u3002");
+      dismissBootSplash();
       return;
     }
-    start();
-    mountCallOverlay();
-    refreshCallScheduler();
-    if (typeof window.__removeBootSplash === "function") window.__removeBootSplash();
+    try {
+      await start();
+      mountCallOverlay();
+      refreshCallScheduler();
+      await Promise.race([waitForSplashImages(), new Promise(resolve => setTimeout(resolve, 1500))]);
+    } catch (e) {
+      console.error("\u9996\u5C4F\u6E32\u67D3\u5931\u8D25", e);
+      showBootError("\u9996\u5C4F\u6E32\u67D3\u51FA\u9519\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+    }
+    dismissBootSplash();
     refreshAiConfigReminder(true);
     window.__clip = { db, go, save, fastForward, tick };
     setTimeout(() => {

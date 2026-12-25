@@ -114,17 +114,51 @@ syncAppHeight();
 window.addEventListener('resize', syncAppHeight);
 window.addEventListener('orientationchange', syncAppHeight);
 
+function waitForSplashImages() {
+  const imgs = Array.from(document.querySelectorAll('#bootSplash img'));
+  return Promise.all(imgs.map(img => {
+    if (img.complete) return Promise.resolve();
+    return new Promise(resolve => {
+      img.addEventListener('load', resolve, { once: true });
+      img.addEventListener('error', resolve, { once: true });
+    });
+  }));
+}
+
+function showBootError(message) {
+  const screen = document.getElementById('screen');
+  if (!screen) return;
+  screen.innerHTML = '<div style="padding:72px 28px;text-align:center"><h3 style="margin:0 0 8px;font-size:18px">加载失败</h3>'
+    + '<p style="margin:0 0 20px;font-size:14px;color:var(--ink-2)">' + message + '</p>'
+    + '<button type="button" id="bootRetry" class="btn primary">重新加载</button></div>';
+  const retry = document.getElementById('bootRetry');
+  if (retry) retry.addEventListener('click', () => location.reload());
+}
+
+function dismissBootSplash() {
+  if (typeof window.__removeBootSplash === 'function') window.__removeBootSplash();
+}
+
 (async function boot() {
   try {
     await dbReady;
   } catch (e) {
     console.error('数据加载失败', e);
+    showBootError('无法读取本机数据，请确认浏览器允许存储后重试。');
+    dismissBootSplash();
     return;
   }
-  start();
-  mountCallOverlay();
-  refreshCallScheduler();
-  if (typeof window.__removeBootSplash === 'function') window.__removeBootSplash();
+  try {
+    await start();
+    mountCallOverlay();
+    refreshCallScheduler();
+    // 等启动图显示出来再收起，避免淡出时露出纯色空帧
+    await Promise.race([waitForSplashImages(), new Promise(resolve => setTimeout(resolve, 1500))]);
+  } catch (e) {
+    console.error('首屏渲染失败', e);
+    showBootError('首屏渲染出错，请重试。');
+  }
+  dismissBootSplash();
   refreshAiConfigReminder(true);
   window.__clip = { db, go, save, fastForward, tick };
 

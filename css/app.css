@@ -2031,6 +2031,27 @@ body{background:#e8e8e3;font-size:15px;color:var(--ink)}
 .v2-auto-default-note>svg{width:22px;height:22px;color:#777;flex:none}
 .v2-auto-default-note b{display:block;font-size:14px;margin-bottom:2px}
 .v2-auto-default-note span{font-size:12px;color:var(--muted)}
+.v2-top-links{display:flex;align-items:center;gap:4px;flex:none}
+.v2-top-links[hidden],.v2-top-link[hidden]{display:none!important}
+.v2-auto-tag-manager{display:flex;flex-direction:column;gap:10px}
+.v2-auto-tag-group{background:#fff;border:1px solid var(--line);border-radius:20px;padding:13px 14px}
+.v2-auto-tag-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:9px}
+.v2-auto-tag-head b{display:block;font-size:15px;line-height:1.3}
+.v2-auto-tag-head span{display:block;font-size:12px;color:var(--muted);margin-top:3px}
+.v2-auto-tag-ops{display:flex;gap:4px;flex:none}
+.v2-auto-tag-ops button,.v2-auto-add-tag{display:inline-flex;align-items:center;justify-content:center;gap:5px;color:var(--ink-2);background:#F4F4F1;border-radius:999px;font-size:12px;font-weight:600;line-height:1}
+.v2-auto-tag-ops button{width:30px;height:30px;padding:0}
+.v2-auto-tag-ops button svg{width:14px;height:14px}
+.v2-auto-tag-ops button:last-child{color:var(--red)}
+.v2-auto-chips.v2-auto-tag-chips{gap:6px}
+.v2-auto-tag-chip{display:inline-flex;align-items:center;gap:3px;height:34px;border-radius:999px;background:#F4F4F1;padding:0 8px 0 12px;font-size:13px;color:#555}
+.v2-auto-tag-chip.default{padding:0 12px;background:var(--green-soft);color:#3f4c24}
+.v2-auto-tag-chip>button{width:20px;height:20px;min-height:0;padding:0;border-radius:50%;background:transparent;color:var(--muted);display:inline-flex;align-items:center;justify-content:center}
+.v2-auto-tag-chip>button svg{width:12px;height:12px}
+.v2-auto-add-tag{align-self:flex-start;height:32px;padding:0 12px;margin-top:10px}
+.v2-auto-add-tag svg{width:14px;height:14px}
+.v2-auto-tag-empty{background:#F7F7F5;border-radius:18px;padding:16px;font-size:13px;line-height:1.7;color:var(--muted);text-align:center}
+.v2-auto-tag-addgroup{margin-top:4px}
 .v2-auto-prompt-sheet{margin-bottom:6px}
 .v2-auto-prompt-sheet .v2-field-head{margin-bottom:8px}
 .v2-auto-prompt-input{width:100%;min-height:150px;border:0;outline:none;resize:none;background:#F7F7F5;border-radius:18px;padding:16px;font-size:14px;line-height:1.7;color:var(--ink);font-family:inherit}

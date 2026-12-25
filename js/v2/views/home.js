@@ -653,6 +653,11 @@ export default function Home(root) {
   offs.push(bus.on('ai:toggle', () => {
     renderList({ keepScroll: true });
   }));
+  offs.push(bus.on('role:status', r => {
+    if (!r || r.id !== role.id) return;
+    const el = root.querySelector('.v2-chat-status');
+    if (el) el.innerHTML = `<span class="v2-status-dot"></span>${esc(statusText(role))}`;
+  }));
 
   function flushMissedMessages() {
     if (document.hidden) return;

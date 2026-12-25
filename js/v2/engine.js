@@ -1,7 +1,7 @@
 import {
   db, save, activeRole, displayRole, getKey, keyInfo, addMessage, addSystemEvent, addBoardEntry,
   addLetter, addWordBank, mainCards, actionCards, roleById, getMessage, getLetter, recordUsage, addFailure,
-  updateFailure, addMemory, memoriesFor, statusCard,
+  updateFailure, addMemory, memoriesFor, wordCards, setRoleStatus, emojiCards, stickerCards,
 } from './store.js';
 import { chatCompletion, AiError, parseJsonLoose } from './ai-client.js';
 import { bus } from '../bus.js';
@@ -220,7 +220,7 @@ function actionHistoryText(m, role) {
   return m.from === 'me' ? `（我${body}）` : `（${role.name}${body}）`;
 }
 
-function buildChatMessages(roleId, msg, replyCount) {
+function buildChatMessages(roleId, msg, replyCount, { proactive = false } = {}) {
   const role = roleById(roleId);
   const profile = db.data.profile;
   const aiRole = db.data.ai.roles?.[roleId] || {};
@@ -228,16 +228,18 @@ function buildChatMessages(roleId, msg, replyCount) {
   const memoryText = memories.map(m => `- ${m.type || ''}：${m.text}`).join('\n');
   const nicknames = (role.nicknames || []).join('、');
   const userNick = (profile.nicknames || []).join('、');
+  const list = db.data.messages.filter(m => m.roleId === roleId && m.kind !== 'system').sort((a, b) => a.at - b.at).slice(-20);
   const system = [
     aiRole.personaPrompt || `你是${role.name}。`,
     `你叫 ${role.name}${nicknames ? '，用户也可能叫你：' + nicknames : ''}。`,
     `用户叫 ${profile.name}${userNick ? '，小名/爱称：' + userNick : ''}。`,
     memoryText ? `你记得这些长期信息：\n${memoryText}` : '',
-    `请保持${role.name}的口吻，回应用户当前这条消息。`,
+    proactive
+      ? `请保持${role.name}的口吻，现在没有新的用户消息，请根据最近的聊天主动发消息给用户，可以延续之前的话题、关心日常、分享一件小事或自然开启新话题。不要假装用户刚说了什么，不要重复最近说过的话。${list.length ? '' : '最近还没有聊天记录，请主动向用户打个招呼。'}`
+      : `请保持${role.name}的口吻，回应用户当前这条消息。`,
     `这次要回 ${replyCount} 条消息，只输出 JSON：{"messages":["第一条","第二条"]}。不要 Markdown，不要解释；每条短一点，像真实聊天。`,
   ].filter(Boolean).join('\n\n');
   const history = [];
-  const list = db.data.messages.filter(m => m.roleId === roleId && m.kind !== 'system').sort((a, b) => a.at - b.at).slice(-20);
   list.forEach(m => {
     if (m.kind === 'action') {
       history.push({ role: m.from === 'me' ? 'user' : 'assistant', content: actionHistoryText(m, role) });
@@ -249,7 +251,7 @@ function buildChatMessages(roleId, msg, replyCount) {
   });
   const quote = msg?.quoteId ? getMessage(msg.quoteId) : null;
   if (quote) history.push({ role: 'system', content: `用户引用了之前的话：${quote.text || ''}` });
-  if (msg?.kind !== 'action' && !history.some(x => x.role === 'user' && x.content === (msg?.kind === 'image' ? '（发了一张照片）' : (msg?.text || '')))) {
+  if (!proactive && msg?.kind !== 'action' && !history.some(x => x.role === 'user' && x.content === (msg?.kind === 'image' ? '（发了一张照片）' : (msg?.text || '')))) {
     history.push({ role: 'user', content: msg?.kind === 'image' ? '（发了一张照片）' : (msg?.text || '…') });
   }
   const messages = [{ role: 'system', content: system }, ...history];
@@ -291,11 +293,62 @@ async function extractMemories(roleId, userText, replyText) {
   } catch (e) { }
 }
 
+function decoratePartnerReply(text) {
+  const st = db.data.settings.chat;
+  const stickerPool = stickerCards().filter(c => c.image);
+  const emojiPool = emojiCards().filter(c => String(c.text || '').trim());
+  const shouldSticker = stickerPool.length > 0 && Math.random() < 0.2;
+  const shouldEmoji = emojiPool.length > 0 && Math.random() < 0.2;
+  let finalText = text;
+  let separateEmoji = null;
+  if (shouldEmoji) {
+    const emoji = pick(emojiPool).text;
+    if (st.emojiMixEnabled !== false) {
+      finalText = Math.random() < 0.5 ? `${emoji} ${finalText}` : `${finalText} ${emoji}`;
+    } else {
+      separateEmoji = emoji;
+    }
+  }
+  const sticker = shouldSticker ? pick(stickerPool) : null;
+  return { text: finalText, separateEmoji, sticker };
+}
+function addPartnerReplyExtras(roleId, deco, baseAt, meta) {
+  if (deco.separateEmoji) {
+    const emojiMsg = addMessage({ roleId, from: 'ta', kind: 'emoji', text: deco.separateEmoji, at: baseAt + 1, status: null, read: true, meta });
+    emitMsg(emojiMsg);
+  }
+  if (deco.sticker) {
+    const stickerMsg = addMessage({ roleId, from: 'ta', kind: 'sticker', text: deco.sticker.text || '表情包', image: deco.sticker.image, at: baseAt + 2, status: null, read: true, meta });
+    emitMsg(stickerMsg);
+  }
+}
+
+function pushCardReplyMessages(roleId, job, meta = null) {
+  const count = clamp(Number(job.payload.replyCount) || 1, 1, 3);
+  let sent = 0;
+  for (let i = 0; i < count; i++) {
+    const n = randInt(clamp(Number(job.payload.cardMin) || 1, 1, 6), clamp(Number(job.payload.cardMax) || 2, 1, 6));
+    const text = cardText(n);
+    if (!text) continue;
+    const deco = decoratePartnerReply(text);
+    const at = now() + i * randInt(400, 1000);
+    const ta = addMessage({ roleId, from: 'ta', text: deco.text, at, status: null, read: true, meta });
+    emitMsg(ta);
+    addPartnerReplyExtras(roleId, deco, at, meta);
+    addWordBank(roleId, text);
+    sent++;
+  }
+  return sent;
+}
+
 async function processChatJob(job) {
   const roleId = job.roleId;
   const role = roleById(roleId);
   if (!role) { job.status = 'failed'; save(); return; }
   const msg = getMessage(job.payload.messageId);
+  const proactive = !!job.payload.proactive;
+  const messageMeta = proactive ? { proactive: true, planId: job.payload.planId || null } : null;
+  if (proactive && !db.data.settings.chat.proactive) { job.status = 'done'; job.doneAt = now(); save(); return; }
   // 每次执行有自己的 runId：被 tick 强制复位重排后，旧的那次即使晚到也不许再写消息
   const runId = uid('run');
   job.runId = runId;
@@ -304,8 +357,11 @@ async function processChatJob(job) {
   job.status = 'running';
   save();
   updateTyping();
+  let mode = job.payload.mode === 'cards' ? 'cards' : 'ai';
+  let ready = null;
+  let aiTried = false;
   try {
-    if (Math.random() < 0.03) {
+    if (!proactive && Math.random() < 0.03) {
       const pokeCards = actionCards();
       if (pokeCards.length) {
         const poke = pick(pokeCards);
@@ -316,8 +372,6 @@ async function processChatJob(job) {
         return;
       }
     }
-    let mode = job.payload.mode === 'cards' ? 'cards' : 'ai';
-    let ready = null;
     if (mode === 'ai') {
       ready = chatConfigReady();
       if (!ready.ok) {
@@ -328,24 +382,19 @@ async function processChatJob(job) {
     }
     if (mode === 'cards') {
       if (!mainCards().length) {
+        if (proactive) { job.status = 'done'; job.doneAt = now(); save(); return; }
         const ev = addSystemEvent(roleId, 'no_cards', { reason: '无字卡 · 主字卡为空或全部不可用' });
         emitMsg(ev); save(); job.status = 'failed'; return;
       }
-      const count = clamp(Number(job.payload.replyCount) || 1, 1, 3);
-      for (let i = 0; i < count; i++) {
-        const n = randInt(clamp(Number(job.payload.cardMin) || 1, 1, 6), clamp(Number(job.payload.cardMax) || 2, 1, 6));
-        const text = cardText(n);
-        if (!text) continue;
-        const ta = addMessage({ roleId, from: 'ta', text, at: now() + i * randInt(400, 1000), status: null, read: true });
-        emitMsg(ta);
-        addWordBank(roleId, text);
-      }
+      const sent = pushCardReplyMessages(roleId, job, messageMeta);
+      if (proactive && !sent) { job.status = 'done'; job.doneAt = now(); save(); return; }
       if (job.payload.retryOf) updateFailure(job.payload.retryOf, { status: 'resolved', resolvedAt: now() });
       job.status = 'done'; job.doneAt = now(); save();
       return;
     }
-    const messages = buildChatMessages(roleId, msg, job.payload.replyCount);
+    const messages = buildChatMessages(roleId, msg, job.payload.replyCount, { proactive });
     const aiRole = db.data.ai.roles?.[roleId] || {};
+    aiTried = true;
     const res = await chatCompletion({
       baseUrl: ready.baseUrl, apiKey: ready.apiKey, model: ready.model,
       messages, temperature: typeof aiRole.temperature === 'number' ? aiRole.temperature : 0.7, timeoutMs: 45000,
@@ -353,9 +402,13 @@ async function processChatJob(job) {
     const replies = extractReplies(res.content, clamp(Number(job.payload.replyCount) || 1, 1, 3));
     if (!replies.length) throw new AiError('模型没有生成有效回复', { detail: res.content.slice(0, 300), code: 'EMPTY' });
     if (job.runId !== runId) return;
+    if (proactive && !db.data.settings.chat.proactive) { job.status = 'done'; job.doneAt = now(); save(); return; }
     replies.forEach((text, i) => {
-      const ta = addMessage({ roleId, from: 'ta', text, at: now() + i * randInt(400, 900), status: null, read: true });
+      const deco = decoratePartnerReply(text);
+      const at = now() + i * randInt(400, 900);
+      const ta = addMessage({ roleId, from: 'ta', text: deco.text, at, status: null, read: true, meta: messageMeta });
       emitMsg(ta);
+      addPartnerReplyExtras(roleId, deco, at, messageMeta);
     });
     if (res.usage.input || res.usage.output) {
       recordUsage({ roleId, model: ready.model, input: res.usage.input, output: res.usage.output, turns: 1, kind: 'chat' });
@@ -366,6 +419,15 @@ async function processChatJob(job) {
   } catch (e) {
     // 已被硬超时收尾的那次执行，不许再补一条失败提示
     if (job.runId !== runId) return;
+    if (proactive) {
+      if (!db.data.settings.chat.proactive) { job.status = 'done'; job.doneAt = now(); save(); return; }
+      if (aiTried && mainCards().length) {
+        const sent = pushCardReplyMessages(roleId, job, messageMeta);
+        if (sent) { job.status = 'done'; job.doneAt = now(); save(); return; }
+      }
+      job.status = 'done'; job.doneAt = now(); save();
+      return;
+    }
     const reason = failReason(e);
     const ready = chatConfigReady();
     createChatFailure(roleId, msg, reason, e instanceof AiError ? e.detail || '' : String(e?.message || e), ready.model || '', job.payload);
@@ -399,10 +461,20 @@ async function processChatJobSafe(job) {
   job.doneAt = now();
   processingRoles.delete(job.roleId);
   activeJobs.delete(job.id);
-  createChatFailure(
-    job.roleId, getMessage(job.payload?.messageId), CHAT_FAILURE_REASONS.TIMEOUT,
-    `处理超过 ${Math.round(JOB_HARD_TIMEOUT / 1000)} 秒仍未返回`, '', job.payload,
-  );
+  if (job.payload?.proactive) {
+    // 主动回复没有用户原消息可重试，超时后改用主字卡兜底；没有字卡或已关闭则静默结束。
+    if (db.data.settings.chat.proactive && mainCards().length) {
+      db.data.jobs.push({
+        id: uid('job'), type: 'chat_reply', roleId: job.roleId, dueAt: now() + 300, status: 'pending', createdAt: now(),
+        payload: { ...(job.payload || {}), mode: 'cards', proactive: true, retryOf: null },
+      });
+    }
+  } else {
+    createChatFailure(
+      job.roleId, getMessage(job.payload?.messageId), CHAT_FAILURE_REASONS.TIMEOUT,
+      `处理超过 ${Math.round(JOB_HARD_TIMEOUT / 1000)} 秒仍未返回`, '', job.payload,
+    );
+  }
   save();
   updateTyping();
 }
@@ -470,6 +542,18 @@ export function ensureBoardJobs(force = false) {
   if (changed) save();
 }
 
+function autoUpdateRoleStatus(roleId, date) {
+  const role = roleById(roleId);
+  if (!role || (role.statusAutoDate && role.statusAutoDate >= date)) return null;
+  role.statusAutoDate = date;
+  const pool = wordCards('status').filter(c => String(c.text || '').trim());
+  if (!pool.length) { save(); return null; }
+  const card = pick(pool);
+  setRoleStatus(roleId, card.id);
+  bus.emit('role:status', role);
+  return card;
+}
+
 function processBoardJob(job) {
   const roleId = job.roleId;
   const role = roleById(roleId);
@@ -481,11 +565,12 @@ function processBoardJob(job) {
     if (!plan) { job.status = 'done'; return; }
     if (!st.proactiveExtra) { job.status = 'done'; return; }
   }
+  const date = p.date || ymd(new Date());
+  if (job.type === 'board_daily') autoUpdateRoleStatus(roleId, date);
   if (!mainCards().length) { job.status = 'failed'; return; }
   const n = randInt(clamp(Number(st.cardMin) || 1, 1, 20), clamp(Number(st.cardMax) || 3, 1, 20));
   const text = cardText(n);
   if (!text) { job.status = 'failed'; return; }
-  const date = p.date || ymd(new Date());
   const time = p.source === 'daily' ? String(st.dailyTime || '21:30') : hm(new Date(job.dueAt || Date.now()));
   const entry = addBoardEntry({
     roleId, author: roleId, text, images: [], date, time, at: new Date(date + 'T' + time + ':00').getTime(), source: p.source || 'daily', planId: p.planId || null,
@@ -570,6 +655,7 @@ export function onSettingsChanged() {
   lastBoardEnsure = 0;
   ensureBoardJobs(true);
   ensureLetterJobs();
+  ensureChatProactiveJobs();
   save();
   tick();
 }
@@ -586,6 +672,127 @@ export function refreshLetterProactiveJobs() {
   ensureLetterJobs();
   save();
   tick();
+}
+
+function chatProactiveIntervalMs() {
+  return clamp(Number(db.data.settings.chat.proactiveInterval) || 300, 1, 7200) * 1000;
+}
+function chatProactiveTime(v) {
+  const m = String(v || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return -1;
+  const h = Number(m[1]), min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return -1;
+  return h * 60 + min;
+}
+function validChatProactivePlans() {
+  return (Array.isArray(db.data.settings.chat.proactivePlans) ? db.data.settings.chat.proactivePlans : []).filter(p => {
+    if (!p || typeof p !== 'object') return false;
+    const start = chatProactiveTime(p.start), end = chatProactiveTime(p.end);
+    return start >= 0 && end > start;
+  });
+}
+function dueChatProactivePlan(planList, nowMs) {
+  if (!planList.length) return null;
+  const d = new Date(nowMs);
+  const day = ymd(d);
+  const minutes = d.getHours() * 60 + d.getMinutes();
+  return planList.find(p => {
+    if (p.lastFiredDate === day) return false;
+    const start = chatProactiveTime(p.start), end = chatProactiveTime(p.end);
+    return minutes >= start && minutes < end;
+  }) || null;
+}
+function chatProactiveSourceMode() {
+  if (db.data.ai.chat.enabled) {
+    if (chatConfigReady().ok) return 'ai';
+    refreshAiConfigReminder();
+  }
+  return 'cards';
+}
+function chatProactiveSourceAvailable(mode) {
+  return mode === 'ai' || mainCards().length > 0;
+}
+function hasProactiveChatPending() {
+  return db.data.jobs.some(j => j.type === 'chat_reply' && j.payload?.proactive && (j.status === 'pending' || j.status === 'running'));
+}
+function addProactiveChatReplyJob(roleId, mode, planId = null) {
+  const st = db.data.settings.chat;
+  const job = {
+    id: uid('job'), type: 'chat_reply', roleId, dueAt: now() + 200, status: 'pending', createdAt: now(),
+    payload: {
+      messageId: null, proactive: true, planId: planId || null, mode,
+      replyCount: resolveReplyCount(st.replyCount),
+      cardMin: clamp(Number(st.cardMin) || 1, 1, 6), cardMax: clamp(Number(st.cardMax) || 2, 1, 6),
+      waitSeconds: 0, quoteId: null,
+    },
+  };
+  addJob(job);
+  save();
+  bus.emit('job:new', job);
+  return job;
+}
+function addChatProactiveCheck() {
+  const job = {
+    id: uid('job'), type: 'chat_proactive_check', roleId: db.data.activeRoleId || null,
+    dueAt: now() + chatProactiveIntervalMs(), status: 'pending', createdAt: now(), payload: {},
+  };
+  addJob(job);
+  save();
+  return job;
+}
+export function ensureChatProactiveJobs() {
+  const st = db.data.settings.chat;
+  if (!st.proactive) {
+    const before = db.data.jobs.length;
+    db.data.jobs = db.data.jobs.filter(j => !(
+      (j.type === 'chat_proactive_check' && j.status === 'pending') ||
+      (j.type === 'chat_reply' && j.status === 'pending' && j.payload?.proactive)
+    ));
+    if (db.data.jobs.length !== before) save();
+    return;
+  }
+  if (db.data.jobs.some(j => j.type === 'chat_proactive_check' && (j.status === 'pending' || j.status === 'running'))) return;
+  addChatProactiveCheck();
+}
+export function refreshChatProactiveJobs() {
+  const st = db.data.settings.chat;
+  db.data.jobs = db.data.jobs.filter(j => !(j.type === 'chat_proactive_check' && j.status === 'pending'));
+  if (!st.proactive) {
+    db.data.jobs = db.data.jobs.filter(j => !(j.type === 'chat_reply' && j.status === 'pending' && j.payload?.proactive));
+    save();
+  } else {
+    ensureChatProactiveJobs();
+  }
+  tick();
+}
+function processChatProactiveCheck(job) {
+  const st = db.data.settings.chat;
+  try {
+    if (st.proactive) {
+      const role = activeRole();
+      if (role && !hasProactiveChatPending()) {
+        const plans = validChatProactivePlans();
+        if (plans.length) {
+          const plan = dueChatProactivePlan(plans, now());
+          if (plan) {
+            const mode = chatProactiveSourceMode();
+            if (chatProactiveSourceAvailable(mode)) {
+              addProactiveChatReplyJob(role.id, mode, plan.id);
+              plan.lastFiredDate = ymd(new Date());
+              save();
+            }
+          }
+        } else if (Math.random() < 0.03) {
+          const mode = chatProactiveSourceMode();
+          if (chatProactiveSourceAvailable(mode)) addProactiveChatReplyJob(role.id, mode, null);
+        }
+      }
+    }
+  } finally {
+    job.status = 'done'; job.doneAt = now();
+    if (st.proactive) addChatProactiveCheck();
+    save();
+  }
 }
 
 function updateTyping() {
@@ -610,6 +817,7 @@ function processBoardOrLetter(job) {
     if (job.type === 'board_daily' || job.type === 'board_plan') processBoardJob(job);
     else if (job.type === 'letter_reply') deliverReplyLetter(job);
     else if (job.type === 'letter_proactive') deliverProactiveLetter(job);
+    else if (job.type === 'chat_proactive_check') processChatProactiveCheck(job);
     else job.status = 'done';
   } catch (e) {
     console.warn('job error', job.type, e);
@@ -638,6 +846,7 @@ export async function tick() {
   try {
     ensureBoardJobs();
     ensureLetterJobs();
+    ensureChatProactiveJobs();
     updateTyping();
     const due = db.data.jobs.filter(j => j.status === 'pending' && j.dueAt <= now()).sort((a, b) => a.dueAt - b.dueAt).slice(0, 20);
     for (const job of due) {
@@ -666,6 +875,7 @@ export function bootEngine() {
   if (revived) { console.warn(`恢复 ${revived} 个卡住的回复任务`); save(); }
   ensureBoardJobs(true);
   ensureLetterJobs();
+  ensureChatProactiveJobs();
   updateTyping();
   tick();
   timer = setInterval(() => { tick().catch(e => console.warn('engine tick', e)); }, 1500);

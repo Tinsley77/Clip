@@ -4,9 +4,9 @@ import {
 import { sendLetter } from '../engine.js';
 import { go, back } from '../../router.js';
 import { toast, openSheet, confirmDialog, emptyState, openImageViewer, avatarHtml, autoGrow } from '../../ui.js';
-import { icon } from '../../icons.js';
+import { icon, iconFill } from '../../icons.js';
 import { esc, ymd, hm, fmtDateTime } from '../../util.js';
-import { pickImages, collect, renderImages } from './shared.js';
+import { pickImages, collect, findCollection, renderImages } from './shared.js';
 
 let composeDraft = null;
 
@@ -66,7 +66,7 @@ export function LettersView(root, ctx) {
       <div class="v2-letter-sub"><span id="letterSub"></span><span id="letterSort"></span></div>
       <div id="letterList"></div>
     </div>
-    <button class="v2-letter-compose-btn" id="btnCompose">${icon('edit')}<span>写一封信</span></button>
+    <button class="v2-letter-compose-btn" id="btnCompose"><span>写一封信</span></button>
   </div>`;
 
   const scroll = root.querySelector('#letterScroll');
@@ -281,7 +281,7 @@ export function PhotoPickView(root) {
       <div class="v2-photo-grid" id="photoGrid"></div>
       <div class="v2-photo-note">照片只会在这封信完成写入后一并保存。</div>
     </div>
-    <div class="v2-photo-foot"><button class="btn green block" id="photoAddDone">${icon('check')}<span id="photoAddLabel">添加 ${selected.length} 张照片</span></button></div>
+    <div class="v2-photo-foot"><button class="btn green block" id="photoAddDone"><span id="photoAddLabel">添加 ${selected.length} 张照片</span></button></div>
   </div>`;
   const grid = root.querySelector('#photoGrid');
   const draw = () => {
@@ -333,6 +333,8 @@ export function LetterView(root, ctx) {
   const incoming = letter.direction === 'in';
   const who = incoming ? role : { ...db.data.profile };
   const orig = letter.replyToId ? getLetter(letter.replyToId) : null;
+  let isCollected = !!findCollection({ type: 'letter', sourceId: letter.id, roleId: role.id });
+  const collectMarkup = () => `${isCollected ? iconFill('bookmark') : icon('bookmark')}<span>${isCollected ? '已收藏' : '收藏'}</span>`;
   if (incoming && !letter.read) { letter.read = true; save(); }
 
   root.innerHTML = `<div class="page v2-compose-page">
@@ -355,8 +357,8 @@ export function LetterView(root, ctx) {
         <div class="v2-letter-sign">—— ${esc(letter.sign || '')}</div>
       </div>
       <div class="v2-letter-actions ${incoming ? 'incoming' : ''}">
-        <button class="btn light" id="btnCollect">${icon('bookmark')}收藏</button>
-        ${incoming ? `<button class="btn green" id="btnReply">${icon('edit')}回信</button>` : `<button class="btn danger" id="btnDelete">${icon('trash')}删除</button>`}
+        <button class="btn light${isCollected ? ' is-collected' : ''}" id="btnCollect">${collectMarkup()}</button>
+        ${incoming ? `<button class="btn green" id="btnReply">回信</button>` : `<button class="btn danger" id="btnDelete">${icon('trash')}删除</button>`}
       </div>
       ${incoming ? '<button class="v2-letter-delete-link" id="btnDelete">删除这封来信</button>' : ''}
     </div>
@@ -365,10 +367,19 @@ export function LetterView(root, ctx) {
   root.querySelector('#btnBack').onclick = () => back('/letters');
   const done = root.querySelector('#btnDone');
   if (done) done.onclick = () => back('/letters');
-  root.querySelector('#btnCollect').onclick = () => collect({
-    type: 'letter', item: letter, roleId: role.id, author: incoming ? role.id : 'me',
-    text: letter.body || '', title: letter.title || '', sourceAt: letter.at,
-  });
+  root.querySelector('#btnCollect').onclick = () => {
+    const existed = isCollected;
+    collect({
+      type: 'letter', item: letter, roleId: role.id, author: incoming ? role.id : 'me',
+      text: letter.body || '', title: letter.title || '', sourceAt: letter.at,
+    });
+    if (!existed) {
+      isCollected = true;
+      const btn = root.querySelector('#btnCollect');
+      btn.classList.add('is-collected');
+      btn.innerHTML = collectMarkup();
+    }
+  };
   const reply = root.querySelector('#btnReply');
   if (reply) reply.onclick = () => go('/compose?replyTo=' + letter.id);
   root.querySelector('#btnDelete').onclick = async () => {

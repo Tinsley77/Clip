@@ -4,9 +4,9 @@ import {
 } from '../store.js';
 import { go, back } from '../../router.js';
 import { toast, openSheet, confirmDialog, emptyState, openImageViewer, avatarHtml } from '../../ui.js';
-import { icon } from '../../icons.js';
+import { icon, iconFill } from '../../icons.js';
 import { esc, ymd, hm, fmtDateCN, startOfDay, highlight } from '../../util.js';
-import { pickImages, collect, renderImages } from './shared.js';
+import { pickImages, collect, findCollection, renderImages } from './shared.js';
 
 const WEEK = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -203,10 +203,11 @@ export default function Board(root, ctx) {
     const n = getBoardEntry(id);
     if (!n) return;
     const p = authorOf(n);
+    let noteCollected = !!findCollection({ type: 'note', sourceId: n.id, roleId: role.id });
     const api = openSheet({
       title: '留言详情',
       body: `<div class="v2-note-detail">
-        <div class="v2-note-detail-date"><span>${esc(fmtDateCN(n.date))} · ${esc(n.time)}</span><button class="v2-note-collect" id="noteCollect" aria-label="收藏">${icon('bookmark')}</button></div>
+        <div class="v2-note-detail-date"><span>${esc(fmtDateCN(n.date))} · ${esc(n.time)}</span><button class="v2-note-collect${noteCollected ? ' is-collected' : ''}" id="noteCollect" aria-label="${noteCollected ? '已收藏' : '收藏'}">${noteCollected ? iconFill('bookmark') : icon('bookmark')}</button></div>
         <div class="v2-note-detail-head">${avatarHtml(p, 'sm')}<b>${esc(n.author === 'me' ? '我的留言' : p.name + '的留言')}</b></div>
         <div class="v2-paper">
           ${n.text ? `<div class="v2-note-detail-text">${esc(n.text)}</div>` : ''}
@@ -214,11 +215,21 @@ export default function Board(root, ctx) {
         </div>
         <div class="v2-note-detail-actions">
           <button class="btn danger" id="noteDelete">${icon('trash')}删除</button>
-          <button class="btn green" id="noteEdit">${icon('edit')}编辑留言</button>
+          <button class="btn green" id="noteEdit">编辑留言</button>
         </div>
       </div>`,
       onMount(a) {
-        a.body.querySelector('#noteCollect').onclick = () => collect({ type: 'note', item: n, roleId: role.id, author: n.author, text: n.text || '', sourceAt: n.at });
+        a.body.querySelector('#noteCollect').onclick = () => {
+          const existed = noteCollected;
+          collect({ type: 'note', item: n, roleId: role.id, author: n.author, text: n.text || '', sourceAt: n.at });
+          if (!existed) {
+            noteCollected = true;
+            const btn = a.body.querySelector('#noteCollect');
+            btn.classList.add('is-collected');
+            btn.setAttribute('aria-label', '已收藏');
+            btn.innerHTML = iconFill('bookmark');
+          }
+        };
         a.body.querySelector('#noteDelete').onclick = async () => {
           if (!(await confirmDialog({ title: '删除这条留言？', text: '删除后不可恢复，这条留言中的图片也会一并移除。', ok: '确认删除', danger: true }))) return;
           db.data.board.entries = db.data.board.entries.filter(x => x.id !== n.id);
@@ -360,7 +371,7 @@ function boardForm(root, existing) {
         </div>
       </div>
       <div class="v2-info-box">${icon('info')} ${isEdit ? '编辑只修改这条留言，不会影响其他日期或聊天页中的即时消息。' : '留言不会触发即时回复。TA会按照聊天设置中的时间与节奏，自由查看并回应。'}</div>
-      <button class="btn green block v2-write-submit" id="btnSubmit">${icon('check')}${isEdit ? '保存修改' : '写入留言'}</button>
+      <button class="btn green block v2-write-submit" id="btnSubmit">${isEdit ? '保存修改' : '写入留言'}</button>
     </div>
   </div>`;
 

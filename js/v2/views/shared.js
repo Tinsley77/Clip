@@ -77,6 +77,11 @@ export function renderImages(images = [], cls = '') {
   return images.filter(Boolean).map(src => `<button class="v2-thumb ${cls}" data-full-image><img src="${esc(src)}" alt="图片" loading="lazy" decoding="async"></button>`).join('');
 }
 
+export function findCollection({ type, sourceId, roleId }) {
+  const rid = roleId || db.data.activeRoleId;
+  return (db.data.collections || []).find(c => c.roleId === rid && c.type === type && c.sourceId === sourceId) || null;
+}
+
 export function collect({ type, item, roleId, author, text, title, sourceAt }) {
   if (!item) return;
   const res = addCollection({

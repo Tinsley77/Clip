@@ -70,7 +70,7 @@ function profileShell(root, ctx) {
         <div class="v2-profile-row"><span>小名 / 爱称</span><span>${nicknames.length ? (isMe ? `${esc(nicknames.join(' · '))} · 选填` : `${nicknames.length} 个 · 选填`) : '选填'}</span></div>
       </div>
       <div class="v2-profile-note">${icon(isMe ? 'user' : 'sparkles')}<div><b>${isMe ? '与 TA 资料完全独立' : '接入 AI 时使用'}</b><p>${isMe ? '这里只保存你的头像、名称和小名/爱称，不会自动同步到 TA 的人设信息。' : '小名 / 爱称会作为 TA 的人设信息提供给 AI，帮助保持称呼一致。不填写也不影响基本使用。'}</p></div></div>
-      <button class="v2-profile-edit" id="btnEdit">${icon('edit')}编辑${isMe ? '个人资料' : ' TA 资料'}</button>
+      <button class="v2-profile-edit" id="btnEdit">编辑${isMe ? '个人资料' : ' TA 资料'}</button>
     </div>
   </div>`;
 
@@ -141,7 +141,7 @@ export function ProfileEditView(root, ctx) {
         </div>
       </div>
       ${isMe ? '' : `<div class="v2-profile-note">${icon('sparkles')}<div><b>只修改 TA 的人设资料</b><p>这里的内容不会写入你的个人资料。</p></div></div>`}
-      <button class="btn green block v2-persona-save" id="saveProfile">${icon('check')} 保存${isMe ? '个人资料' : ' TA 资料'}</button>
+      <button class="btn green block v2-persona-save" id="saveProfile">保存${isMe ? '个人资料' : ' TA 资料'}</button>
     </div>
   </div>`;
   root.querySelector('#btnBack').onclick = () => { profileDraft = null; profileDraftIsMe = null; back(isMe ? '/profile/me' : '/profile/ta'); };
@@ -217,7 +217,7 @@ export function ProfileNamesView(root, ctx) {
       <div class="v2-names-head"><b id="nameCount">已添加 ${names.length} 个</b><span>选填</span></div>
       <div class="v2-names-list" id="nameList"></div>
       <button class="v2-name-add-row" id="addNameRow">${icon('plus')} 添加另一个小名 / 爱称</button>
-      <button class="btn green block v2-persona-save" id="addNameBottom">${icon('plus')} 添加小名 / 爱称</button>
+      <button class="btn green block v2-persona-save" id="addNameBottom">添加小名 / 爱称</button>
     </div>
   </div>`;
   draw();

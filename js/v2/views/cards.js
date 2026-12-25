@@ -302,7 +302,7 @@ export default function CardsView(root, ctx) {
           <div class="v2-card-empty-ico">${icon('folder')}${icon('plus')}</div>
           <b>${grouped ? meta.title : meta.all}</b>
           <p>${grouped ? meta.text : meta.allText}</p>
-          <button class="btn green" id="emptyAddCard">${icon('plus')}${meta.action}</button>
+          <button class="btn green" id="emptyAddCard">${meta.action}</button>
         </div>`;
         list.querySelector('#emptyAddCard').onclick = () => cardAddSheet({ cat, groupId, onDone: draw });
       } else {
@@ -922,7 +922,7 @@ export function AutoCardsView(root, ctx) {
     const rows = history.filter(h => ymd(new Date(h.at)) === histSelected);
     if (!history.length) {
       return `<div class="v2-history-empty"><div class="v2-history-empty-ico">${icon('fileText')}<i></i></div><b>还没有字卡历史</b><p>成功填入分组的生成字卡，才会出现在这里。普通生成结果不会一直占用记录空间。</p></div>
-        <button class="btn green block" id="histCreate">${icon('sparkles')}去创造字卡</button>`;
+        <button class="btn green block" id="histCreate">去创造字卡</button>`;
     }
     const [yy, mm, dd] = histSelected.split('-').map(Number);
     const total = rows.reduce((n, h) => n + (Number(h.filled) || 0), 0);
@@ -1040,7 +1040,7 @@ export function AutoCardsView(root, ctx) {
           </div>
         </div>`).join('')}
         <div class="v2-result-footnote">只有成功填入的字卡才会进入历史记录</div>
-        <button class="btn green block" id="fillCards">${icon('sparkles')}填入已选 ${selectedCount} 条</button>
+        <button class="btn green block" id="fillCards">填入已选 ${selectedCount} 条</button>
       </div>`;
       box.querySelectorAll('[data-ri]').forEach(card => card.addEventListener('click', e => {
         if (e.target.closest('[data-rg]') || e.target.closest('[data-re]') || e.target.closest('[data-rdel]')) return;
@@ -1075,7 +1075,7 @@ export function AutoCardsView(root, ctx) {
           ${Object.entries(tags || {}).map(([k, v]) => `<div class="v2-generate-fail-tag"><i></i><span>${esc(k)}：${esc(Array.isArray(v) ? v.join(' + ') : v)}</span></div>`).join('')}
           <div class="v2-generate-fail-tag error"><i></i><span>${esc(error)}</span></div>
         </div>
-        <button class="btn green block" id="retryGenerate">${icon('refresh')}重新生成 5 条</button>
+        <button class="btn green block" id="retryGenerate">重新生成 5 条</button>
       </div>`;
       box.querySelector('#retryGenerate').onclick = () => generateCardsNow();
       return;
@@ -1311,7 +1311,7 @@ export function BatchCardsView(root) {
         </div>
         ${error ? `<div class="v2-error-box">${icon('alert')} ${esc(error)}</div>` : ''}
         <div class="v2-batch-footnote">AI 先给出修改建议，不会直接覆盖</div>
-        <button class="btn green block" id="batchRun" ${loading ? 'disabled' : ''}>${icon('sparkles')}${loading ? '正在分析…' : '生成前后对比'}</button>`;
+        <button class="btn green block" id="batchRun" ${loading ? 'disabled' : ''}>${loading ? '正在分析…' : '生成前后对比'}</button>`;
       const ta = box.querySelector('#batchPrompt');
       ta.addEventListener('input', () => {
         prompt = ta.value;

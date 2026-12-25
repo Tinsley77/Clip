@@ -125,6 +125,10 @@
     const p = P[name] || P.info;
     return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
   }
+  function iconFill(name, cls = "") {
+    const p = P[name] || P.info;
+    return `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+  }
   var P, ICON_NAMES;
   var init_icons = __esm({
     "clip-pwa-2.2/js/icons.js"() {
@@ -159,6 +163,7 @@
         star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9Z"/>',
         heart: '<path d="M12 20.2S3.5 15 3.5 9.2A4.7 4.7 0 0 1 12 6.1a4.7 4.7 0 0 1 8.5 3.1c0 5.8-8.5 11-8.5 11Z"/>',
         bookmark: '<path d="M6 4.5h12v16L12 16l-6 4.5Z"/>',
+        bookmarkFill: '<path d="M6 4.5h12v16L12 16l-6 4.5Z" fill="currentColor"/>',
         message: '<path d="M20.5 11.5a7.8 7.8 0 0 1-8 7.7 8.8 8.8 0 0 1-3.7-.8L4 20l1.4-4.3a7.5 7.5 0 0 1-1-3.8 7.8 7.8 0 0 1 8-7.7 7.8 7.8 0 0 1 8.1 7.3Z"/>',
         mail: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/>',
         users: '<circle cx="9" cy="8" r="3.4"/><path d="M2.8 20a6.2 6.2 0 0 1 12.4 0"/><path d="M16 5.2a3.4 3.4 0 0 1 0 6.6M17.5 14.5a6.2 6.2 0 0 1 3.7 5.5"/>',
@@ -4621,6 +4626,10 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
   function renderImages(images = [], cls = "") {
     return images.filter(Boolean).map((src) => `<button class="v2-thumb ${cls}" data-full-image><img src="${esc(src)}" alt="\u56FE\u7247" loading="lazy" decoding="async"></button>`).join("");
   }
+  function findCollection({ type, sourceId, roleId }) {
+    const rid = roleId || db.data.activeRoleId;
+    return (db.data.collections || []).find((c) => c.roleId === rid && c.type === type && c.sourceId === sourceId) || null;
+  }
   function collect({ type, item, roleId, author, text, title, sourceAt }) {
     if (!item) return;
     const res = addCollection({
@@ -4686,7 +4695,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             <button class="v2-poke" data-tool="poke">${icon("tap")}\u6233\u4E00\u6233</button>
             <button class="v2-tool" data-tool="emoji" aria-label="\u8868\u60C5">${icon("smile")}</button>
             <button class="v2-tool" data-tool="more" aria-label="\u66F4\u591A">${icon("plusSquare")}</button>
-            <button class="v2-send" id="btnSend" disabled>\u53D1\u9001${icon("send")}</button>
+            <button class="v2-send" id="btnSend" disabled>\u53D1\u9001</button>
           </div>
         </div>
       </div>
@@ -4943,7 +4952,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         headExtra: `<button class="v2-big-head-toggle" id="bigToggle"><span id="bigToggleLabel">\u9002\u5408\u8F83\u957F\u5185\u5BB9</span>${icon("scan")}</button>`,
         body: `<div class="v2-big-input-wrap"><textarea id="bigInput" maxlength="1000" placeholder="\u8BF7\u8F93\u5165\u5185\u5BB9...">${esc(input.value)}</textarea></div>
         <div class="v2-big-input-status"><span id="bigStatus">${q ? `\u5F15\u7528\uFF1A${esc((q.text || "").slice(0, 24))}` : "\u7EE7\u7EED\u8F93\u5165"}</span><span id="bigCount">${input.value.length} \u5B57</span></div>`,
-        footer: `<button class="btn" id="bigCancel">\u53D6\u6D88</button><button class="btn green" id="bigSend">${icon("send")}\u53D1\u9001\u6D88\u606F</button>`,
+        footer: `<button class="btn" id="bigCancel">\u53D6\u6D88</button><button class="btn green" id="bigSend">\u53D1\u9001\u6D88\u606F</button>`,
         onMount(api) {
           api.el.insertAdjacentHTML("afterbegin", '<div class="v2-sheet-grab" id="bigGrab" aria-hidden="true"><i></i></div>');
           const ta = api.body.querySelector("#bigInput");
@@ -5369,7 +5378,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           </button>`;
     }).join("")}</div>` : emptyState({ ic: "bookmark", title: "\u8FD8\u6CA1\u6709\u6536\u85CF\u5185\u5BB9", text: "\u5148\u5728\u6D88\u606F\u3001\u4FE1\u5C01\u6216\u7559\u8A00\u4E2D\u6536\u85CF\uFF0C\u518D\u4ECE\u8FD9\u91CC\u53D1\u9001\u7ED9 TA\u3002" })}
     </div>
-    ${list.length ? `<div class="v2-send-fav-foot"><button class="btn green block" id="sendFav">${icon("send")}\u53D1\u9001\u5230\u5F53\u524D\u804A\u5929</button></div>` : ""}
+    ${list.length ? `<div class="v2-send-fav-foot"><button class="btn green block" id="sendFav">\u53D1\u9001\u5230\u5F53\u524D\u804A\u5929</button></div>` : ""}
   </div>`;
     root.querySelector("#btnBack").onclick = () => back("/home");
     root.querySelectorAll("[data-pick]").forEach((b) => b.onclick = () => {
@@ -5590,10 +5599,11 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       const n = getBoardEntry(id);
       if (!n) return;
       const p = authorOf(n);
+      let noteCollected = !!findCollection({ type: "note", sourceId: n.id, roleId: role.id });
       const api = openSheet({
         title: "\u7559\u8A00\u8BE6\u60C5",
         body: `<div class="v2-note-detail">
-        <div class="v2-note-detail-date"><span>${esc(fmtDateCN(n.date))} \xB7 ${esc(n.time)}</span><button class="v2-note-collect" id="noteCollect" aria-label="\u6536\u85CF">${icon("bookmark")}</button></div>
+        <div class="v2-note-detail-date"><span>${esc(fmtDateCN(n.date))} \xB7 ${esc(n.time)}</span><button class="v2-note-collect${noteCollected ? " is-collected" : ""}" id="noteCollect" aria-label="${noteCollected ? "\u5DF2\u6536\u85CF" : "\u6536\u85CF"}">${noteCollected ? iconFill("bookmark") : icon("bookmark")}</button></div>
         <div class="v2-note-detail-head">${avatarHtml(p, "sm")}<b>${esc(n.author === "me" ? "\u6211\u7684\u7559\u8A00" : p.name + "\u7684\u7559\u8A00")}</b></div>
         <div class="v2-paper">
           ${n.text ? `<div class="v2-note-detail-text">${esc(n.text)}</div>` : ""}
@@ -5601,11 +5611,21 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         </div>
         <div class="v2-note-detail-actions">
           <button class="btn danger" id="noteDelete">${icon("trash")}\u5220\u9664</button>
-          <button class="btn green" id="noteEdit">${icon("edit")}\u7F16\u8F91\u7559\u8A00</button>
+          <button class="btn green" id="noteEdit">\u7F16\u8F91\u7559\u8A00</button>
         </div>
       </div>`,
         onMount(a) {
-          a.body.querySelector("#noteCollect").onclick = () => collect({ type: "note", item: n, roleId: role.id, author: n.author, text: n.text || "", sourceAt: n.at });
+          a.body.querySelector("#noteCollect").onclick = () => {
+            const existed = noteCollected;
+            collect({ type: "note", item: n, roleId: role.id, author: n.author, text: n.text || "", sourceAt: n.at });
+            if (!existed) {
+              noteCollected = true;
+              const btn = a.body.querySelector("#noteCollect");
+              btn.classList.add("is-collected");
+              btn.setAttribute("aria-label", "\u5DF2\u6536\u85CF");
+              btn.innerHTML = iconFill("bookmark");
+            }
+          };
           a.body.querySelector("#noteDelete").onclick = async () => {
             if (!await confirmDialog({ title: "\u5220\u9664\u8FD9\u6761\u7559\u8A00\uFF1F", text: "\u5220\u9664\u540E\u4E0D\u53EF\u6062\u590D\uFF0C\u8FD9\u6761\u7559\u8A00\u4E2D\u7684\u56FE\u7247\u4E5F\u4F1A\u4E00\u5E76\u79FB\u9664\u3002", ok: "\u786E\u8BA4\u5220\u9664", danger: true })) return;
             db.data.board.entries = db.data.board.entries.filter((x) => x.id !== n.id);
@@ -5762,7 +5782,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         </div>
       </div>
       <div class="v2-info-box">${icon("info")} ${isEdit ? "\u7F16\u8F91\u53EA\u4FEE\u6539\u8FD9\u6761\u7559\u8A00\uFF0C\u4E0D\u4F1A\u5F71\u54CD\u5176\u4ED6\u65E5\u671F\u6216\u804A\u5929\u9875\u4E2D\u7684\u5373\u65F6\u6D88\u606F\u3002" : "\u7559\u8A00\u4E0D\u4F1A\u89E6\u53D1\u5373\u65F6\u56DE\u590D\u3002TA\u4F1A\u6309\u7167\u804A\u5929\u8BBE\u7F6E\u4E2D\u7684\u65F6\u95F4\u4E0E\u8282\u594F\uFF0C\u81EA\u7531\u67E5\u770B\u5E76\u56DE\u5E94\u3002"}</div>
-      <button class="btn green block v2-write-submit" id="btnSubmit">${icon("check")}${isEdit ? "\u4FDD\u5B58\u4FEE\u6539" : "\u5199\u5165\u7559\u8A00"}</button>
+      <button class="btn green block v2-write-submit" id="btnSubmit">${isEdit ? "\u4FDD\u5B58\u4FEE\u6539" : "\u5199\u5165\u7559\u8A00"}</button>
     </div>
   </div>`;
     const ta = root.querySelector("#noteText");
@@ -5957,7 +5977,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       <div class="v2-letter-sub"><span id="letterSub"></span><span id="letterSort"></span></div>
       <div id="letterList"></div>
     </div>
-    <button class="v2-letter-compose-btn" id="btnCompose">${icon("edit")}<span>\u5199\u4E00\u5C01\u4FE1</span></button>
+    <button class="v2-letter-compose-btn" id="btnCompose"><span>\u5199\u4E00\u5C01\u4FE1</span></button>
   </div>`;
     const scroll = root.querySelector("#letterScroll");
     const list = root.querySelector("#letterList");
@@ -6201,7 +6221,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       <div class="v2-photo-grid" id="photoGrid"></div>
       <div class="v2-photo-note">\u7167\u7247\u53EA\u4F1A\u5728\u8FD9\u5C01\u4FE1\u5B8C\u6210\u5199\u5165\u540E\u4E00\u5E76\u4FDD\u5B58\u3002</div>
     </div>
-    <div class="v2-photo-foot"><button class="btn green block" id="photoAddDone">${icon("check")}<span id="photoAddLabel">\u6DFB\u52A0 ${selected.length} \u5F20\u7167\u7247</span></button></div>
+    <div class="v2-photo-foot"><button class="btn green block" id="photoAddDone"><span id="photoAddLabel">\u6DFB\u52A0 ${selected.length} \u5F20\u7167\u7247</span></button></div>
   </div>`;
     const grid = root.querySelector("#photoGrid");
     const draw = () => {
@@ -6259,6 +6279,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     const incoming = letter.direction === "in";
     const who = incoming ? role : { ...db.data.profile };
     const orig = letter.replyToId ? getLetter(letter.replyToId) : null;
+    let isCollected = !!findCollection({ type: "letter", sourceId: letter.id, roleId: role.id });
+    const collectMarkup = () => `${isCollected ? iconFill("bookmark") : icon("bookmark")}<span>${isCollected ? "\u5DF2\u6536\u85CF" : "\u6536\u85CF"}</span>`;
     if (incoming && !letter.read) {
       letter.read = true;
       save();
@@ -6283,8 +6305,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-letter-sign">\u2014\u2014 ${esc(letter.sign || "")}</div>
       </div>
       <div class="v2-letter-actions ${incoming ? "incoming" : ""}">
-        <button class="btn light" id="btnCollect">${icon("bookmark")}\u6536\u85CF</button>
-        ${incoming ? `<button class="btn green" id="btnReply">${icon("edit")}\u56DE\u4FE1</button>` : `<button class="btn danger" id="btnDelete">${icon("trash")}\u5220\u9664</button>`}
+        <button class="btn light${isCollected ? " is-collected" : ""}" id="btnCollect">${collectMarkup()}</button>
+        ${incoming ? `<button class="btn green" id="btnReply">\u56DE\u4FE1</button>` : `<button class="btn danger" id="btnDelete">${icon("trash")}\u5220\u9664</button>`}
       </div>
       ${incoming ? '<button class="v2-letter-delete-link" id="btnDelete">\u5220\u9664\u8FD9\u5C01\u6765\u4FE1</button>' : ""}
     </div>
@@ -6292,15 +6314,24 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     root.querySelector("#btnBack").onclick = () => back("/letters");
     const done = root.querySelector("#btnDone");
     if (done) done.onclick = () => back("/letters");
-    root.querySelector("#btnCollect").onclick = () => collect({
-      type: "letter",
-      item: letter,
-      roleId: role.id,
-      author: incoming ? role.id : "me",
-      text: letter.body || "",
-      title: letter.title || "",
-      sourceAt: letter.at
-    });
+    root.querySelector("#btnCollect").onclick = () => {
+      const existed = isCollected;
+      collect({
+        type: "letter",
+        item: letter,
+        roleId: role.id,
+        author: incoming ? role.id : "me",
+        text: letter.body || "",
+        title: letter.title || "",
+        sourceAt: letter.at
+      });
+      if (!existed) {
+        isCollected = true;
+        const btn = root.querySelector("#btnCollect");
+        btn.classList.add("is-collected");
+        btn.innerHTML = collectMarkup();
+      }
+    };
     const reply = root.querySelector("#btnReply");
     if (reply) reply.onclick = () => go("/compose?replyTo=" + letter.id);
     root.querySelector("#btnDelete").onclick = async () => {
@@ -6375,7 +6406,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-profile-row"><span>\u5C0F\u540D / \u7231\u79F0</span><span>${nicknames.length ? isMe ? `${esc(nicknames.join(" \xB7 "))} \xB7 \u9009\u586B` : `${nicknames.length} \u4E2A \xB7 \u9009\u586B` : "\u9009\u586B"}</span></div>
       </div>
       <div class="v2-profile-note">${icon(isMe ? "user" : "sparkles")}<div><b>${isMe ? "\u4E0E TA \u8D44\u6599\u5B8C\u5168\u72EC\u7ACB" : "\u63A5\u5165 AI \u65F6\u4F7F\u7528"}</b><p>${isMe ? "\u8FD9\u91CC\u53EA\u4FDD\u5B58\u4F60\u7684\u5934\u50CF\u3001\u540D\u79F0\u548C\u5C0F\u540D/\u7231\u79F0\uFF0C\u4E0D\u4F1A\u81EA\u52A8\u540C\u6B65\u5230 TA \u7684\u4EBA\u8BBE\u4FE1\u606F\u3002" : "\u5C0F\u540D / \u7231\u79F0\u4F1A\u4F5C\u4E3A TA \u7684\u4EBA\u8BBE\u4FE1\u606F\u63D0\u4F9B\u7ED9 AI\uFF0C\u5E2E\u52A9\u4FDD\u6301\u79F0\u547C\u4E00\u81F4\u3002\u4E0D\u586B\u5199\u4E5F\u4E0D\u5F71\u54CD\u57FA\u672C\u4F7F\u7528\u3002"}</p></div></div>
-      <button class="v2-profile-edit" id="btnEdit">${icon("edit")}\u7F16\u8F91${isMe ? "\u4E2A\u4EBA\u8D44\u6599" : " TA \u8D44\u6599"}</button>
+      <button class="v2-profile-edit" id="btnEdit">\u7F16\u8F91${isMe ? "\u4E2A\u4EBA\u8D44\u6599" : " TA \u8D44\u6599"}</button>
     </div>
   </div>`;
     root.querySelector("#btnBack").onclick = () => back("/home");
@@ -6453,7 +6484,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         </div>
       </div>
       ${isMe ? "" : `<div class="v2-profile-note">${icon("sparkles")}<div><b>\u53EA\u4FEE\u6539 TA \u7684\u4EBA\u8BBE\u8D44\u6599</b><p>\u8FD9\u91CC\u7684\u5185\u5BB9\u4E0D\u4F1A\u5199\u5165\u4F60\u7684\u4E2A\u4EBA\u8D44\u6599\u3002</p></div></div>`}
-      <button class="btn green block v2-persona-save" id="saveProfile">${icon("check")} \u4FDD\u5B58${isMe ? "\u4E2A\u4EBA\u8D44\u6599" : " TA \u8D44\u6599"}</button>
+      <button class="btn green block v2-persona-save" id="saveProfile">\u4FDD\u5B58${isMe ? "\u4E2A\u4EBA\u8D44\u6599" : " TA \u8D44\u6599"}</button>
     </div>
   </div>`;
     root.querySelector("#btnBack").onclick = () => {
@@ -6557,7 +6588,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       <div class="v2-names-head"><b id="nameCount">\u5DF2\u6DFB\u52A0 ${names.length} \u4E2A</b><span>\u9009\u586B</span></div>
       <div class="v2-names-list" id="nameList"></div>
       <button class="v2-name-add-row" id="addNameRow">${icon("plus")} \u6DFB\u52A0\u53E6\u4E00\u4E2A\u5C0F\u540D / \u7231\u79F0</button>
-      <button class="btn green block v2-persona-save" id="addNameBottom">${icon("plus")} \u6DFB\u52A0\u5C0F\u540D / \u7231\u79F0</button>
+      <button class="btn green block v2-persona-save" id="addNameBottom">\u6DFB\u52A0\u5C0F\u540D / \u7231\u79F0</button>
     </div>
   </div>`;
     draw();
@@ -7136,7 +7167,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           <div class="v2-card-empty-ico">${icon("folder")}${icon("plus")}</div>
           <b>${grouped ? meta.title : meta.all}</b>
           <p>${grouped ? meta.text : meta.allText}</p>
-          <button class="btn green" id="emptyAddCard">${icon("plus")}${meta.action}</button>
+          <button class="btn green" id="emptyAddCard">${meta.action}</button>
         </div>`;
           list.querySelector("#emptyAddCard").onclick = () => cardAddSheet({ cat, groupId, onDone: draw });
         } else {
@@ -7902,7 +7933,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       const rows = history2.filter((h) => ymd(new Date(h.at)) === histSelected);
       if (!history2.length) {
         return `<div class="v2-history-empty"><div class="v2-history-empty-ico">${icon("fileText")}<i></i></div><b>\u8FD8\u6CA1\u6709\u5B57\u5361\u5386\u53F2</b><p>\u6210\u529F\u586B\u5165\u5206\u7EC4\u7684\u751F\u6210\u5B57\u5361\uFF0C\u624D\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002\u666E\u901A\u751F\u6210\u7ED3\u679C\u4E0D\u4F1A\u4E00\u76F4\u5360\u7528\u8BB0\u5F55\u7A7A\u95F4\u3002</p></div>
-        <button class="btn green block" id="histCreate">${icon("sparkles")}\u53BB\u521B\u9020\u5B57\u5361</button>`;
+        <button class="btn green block" id="histCreate">\u53BB\u521B\u9020\u5B57\u5361</button>`;
       }
       const [yy, mm, dd] = histSelected.split("-").map(Number);
       const total = rows.reduce((n, h) => n + (Number(h.filled) || 0), 0);
@@ -8048,7 +8079,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           </div>
         </div>`).join("")}
         <div class="v2-result-footnote">\u53EA\u6709\u6210\u529F\u586B\u5165\u7684\u5B57\u5361\u624D\u4F1A\u8FDB\u5165\u5386\u53F2\u8BB0\u5F55</div>
-        <button class="btn green block" id="fillCards">${icon("sparkles")}\u586B\u5165\u5DF2\u9009 ${selectedCount} \u6761</button>
+        <button class="btn green block" id="fillCards">\u586B\u5165\u5DF2\u9009 ${selectedCount} \u6761</button>
       </div>`;
         box.querySelectorAll("[data-ri]").forEach((card) => card.addEventListener("click", (e) => {
           if (e.target.closest("[data-rg]") || e.target.closest("[data-re]") || e.target.closest("[data-rdel]")) return;
@@ -8105,7 +8136,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           ${Object.entries(tags || {}).map(([k, v]) => `<div class="v2-generate-fail-tag"><i></i><span>${esc(k)}\uFF1A${esc(Array.isArray(v) ? v.join(" + ") : v)}</span></div>`).join("")}
           <div class="v2-generate-fail-tag error"><i></i><span>${esc(error)}</span></div>
         </div>
-        <button class="btn green block" id="retryGenerate">${icon("refresh")}\u91CD\u65B0\u751F\u6210 5 \u6761</button>
+        <button class="btn green block" id="retryGenerate">\u91CD\u65B0\u751F\u6210 5 \u6761</button>
       </div>`;
         box.querySelector("#retryGenerate").onclick = () => generateCardsNow();
         return;
@@ -8360,7 +8391,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         </div>
         ${error ? `<div class="v2-error-box">${icon("alert")} ${esc(error)}</div>` : ""}
         <div class="v2-batch-footnote">AI \u5148\u7ED9\u51FA\u4FEE\u6539\u5EFA\u8BAE\uFF0C\u4E0D\u4F1A\u76F4\u63A5\u8986\u76D6</div>
-        <button class="btn green block" id="batchRun" ${loading ? "disabled" : ""}>${icon("sparkles")}${loading ? "\u6B63\u5728\u5206\u6790\u2026" : "\u751F\u6210\u524D\u540E\u5BF9\u6BD4"}</button>`;
+        <button class="btn green block" id="batchRun" ${loading ? "disabled" : ""}>${loading ? "\u6B63\u5728\u5206\u6790\u2026" : "\u751F\u6210\u524D\u540E\u5BF9\u6BD4"}</button>`;
         const ta = box.querySelector("#batchPrompt");
         ta.addEventListener("input", () => {
           prompt = ta.value;
@@ -8875,7 +8906,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-persona-note">\u4FDD\u5B58\u65F6\u957F\u53EA\u51B3\u5B9A\u5F53\u524D\u8BBE\u5907\u4FDD\u7559\u5BC6\u94A5\u7684\u65F6\u95F4\uFF0C\u804A\u5929\u548C API \u4E24\u4E2A\u5165\u53E3\u5171\u7528\u540C\u4E00\u628A\u5BC6\u94A5\u3002\u5BC6\u94A5\u4E0D\u8FDB\u5165\u672C\u5730\u5BFC\u51FA\u548C WebDAV \u5907\u4EFD\u3002</div>
         <button class="v2-connect-test" id="testConnection">${icon("link")} \u6D4B\u8BD5\u8FDE\u63A5</button>
         <div class="v2-test-result" id="testResult" hidden></div>
-        <button class="btn green block v2-persona-save" id="saveConnection">${icon("check")} ${isChat ? "\u4FDD\u5B58\u804A\u5929\u8FDE\u63A5\u8BBE\u7F6E" : "\u4FDD\u5B58 API \u8FDE\u63A5\u8BBE\u7F6E"}</button>
+        <button class="btn green block v2-persona-save" id="saveConnection">${isChat ? "\u4FDD\u5B58\u804A\u5929\u8FDE\u63A5\u8BBE\u7F6E" : "\u4FDD\u5B58 API \u8FDE\u63A5\u8BBE\u7F6E"}</button>
       </div>
     </div>`;
       root.querySelector("#btnBack").onclick = () => back(routes2.list);
@@ -9155,7 +9186,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-profile-row"><span>\u53D1\u751F\u65F6\u95F4</span><span>${esc(failureDate(f.at))}</span></div>
         <div class="v2-profile-row"><span>\u4F7F\u7528\u6A21\u578B</span><span>${esc(f.model || "\u672A\u8BBE\u7F6E")}</span></div>
         <div class="v2-profile-row"><span>\u5931\u8D25\u9636\u6BB5</span><span>${esc(f.stage || "\u804A\u5929\u8F93\u51FA")}</span></div>
-        <div class="v2-profile-row"><span>\u670D\u52A1\u8FD4\u56DE</span><span>${esc(f.detail || "\u2014")}</span></div>
+        <div class="v2-profile-row long"><span>\u670D\u52A1\u8FD4\u56DE</span><span>${esc(f.detail || "\u2014")}</span></div>
       </div>
       ${f.originalText ? `<div class="v2-info-box">${icon("message")} \u539F\u804A\u5929\u5185\u5BB9\uFF1A${esc(f.originalText)}</div>` : ""}
       <div class="v2-section-label">\u53EF\u4EE5\u600E\u4E48\u5904\u7406 <span>${f.originalText ? "\u539F\u5185\u5BB9\u5DF2\u4FDD\u7559" : "\u5DF2\u4FDD\u7559\u5931\u8D25\u4E0A\u4E0B\u6587"}</span></div>
@@ -9166,9 +9197,17 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       </div>
       <div class="v2-failure-footnote">\u91CD\u8BD5\u4ECD\u4F7F\u7528\u804A\u5929\u6A21\u578B\uFF0C\u4E0D\u8C03\u7528\u5DE5\u5177 API\u3002</div>
       <button class="btn primary block" id="retryFailure">${icon("refresh")}\u4F7F\u7528\u539F\u5185\u5BB9\u91CD\u8BD5</button>
+      <button class="btn danger block v2-failure-del" id="deleteFailure">\u5220\u9664\u8FD9\u6761\u8BB0\u5F55</button>
     </div>
   </div>`;
     root.querySelector("#btnBack").onclick = () => back("/ai-agent/failures");
+    root.querySelector("#deleteFailure").onclick = async () => {
+      if (!(await confirmDialog({ title: "\u5220\u9664\u8FD9\u6761\u5931\u8D25\u8BB0\u5F55\uFF1F", text: "\u53EA\u5220\u9664\u672C\u5730\u8BB0\u5F55\uFF0C\u4E0D\u5F71\u54CD\u5DF2\u53D1\u9001\u7684\u804A\u5929\u5185\u5BB9\u548C\u6A21\u578B\u670D\u52A1\u3002", ok: "\u786E\u8BA4\u5220\u9664", danger: true }))) return;
+      db.data.ai.failures = (db.data.ai.failures || []).filter(x => x.id !== f.id);
+      save();
+      toast("\u5DF2\u5220\u9664", { ic: "trash" });
+      back("/ai-agent/failures");
+    };
     root.querySelector("#retryFailure").onclick = () => {
       if (!retryFailure(f.id)) {
         toast("\u8FD9\u6761\u5931\u8D25\u8BB0\u5F55\u65E0\u6CD5\u91CD\u8BD5", { ic: "info" });
@@ -9255,7 +9294,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <button data-to="/profile/ta">${icon("users")}<span><b>\u5C0F\u540D / \u7231\u79F0</b><small>\u5E2E\u52A9 AI \u4FDD\u6301\u79F0\u547C\u4E00\u81F4</small></span><em>${(role.nicknames || []).length} \u4E2A \u203A</em></button>
       </div>
       <div class="v2-persona-note">\u8FD9\u91CC\u4FDD\u5B58\u7684\u662F\u804A\u5929\u4EBA\u8BBE\uFF0C\u4E0D\u4F1A\u81EA\u52A8\u540C\u6B65\u5230 TA \u8D44\u6599\u3002</div>
-      <button class="btn green block v2-persona-save" id="savePersona">${icon("check")} \u4FDD\u5B58\u4EBA\u8BBE\u63D0\u793A\u8BCD</button>
+      <button class="btn green block v2-persona-save" id="savePersona">\u4FDD\u5B58\u4EBA\u8BBE\u63D0\u793A\u8BCD</button>
     </div>
   </div>`;
     root.querySelector("#btnBack").onclick = () => back("/ai-agent/persona");
@@ -9292,7 +9331,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       <div class="v2-temp-choices">${[["0.20", "\u66F4\u7A33\u5B9A"], ["0.70", "\u8F83\u5747\u8861"], ["1.20", "\u66F4\u53D1\u6563"]].map(([v, n]) => `<button data-temp="${v}" class="${Math.abs(Number(cfg.temperature ?? 0.7) - Number(v)) < 0.01 ? "on" : ""}"><b>${v}</b><span>${n}</span></button>`).join("")}</div>
       <div class="v2-info-box">${icon("sparkles")} \u5B9E\u9645\u8868\u73B0\u56E0\u804A\u5929\u6A21\u578B\u800C\u5F02\uFF0C\u9AD8\u6E29\u901A\u5E38\u66F4\u5177\u53D8\u5316\u3002</div>
       <div class="v2-persona-note">\u6E29\u5EA6\u53EA\u4F5C\u7528\u4E8E\u540E\u7EED\u804A\u5929\u8F93\u51FA\uFF0C\u4E0D\u5F71\u54CD\u5DF2\u751F\u6210\u7684\u5386\u53F2\u6D88\u606F\u3002</div>
-      <button class="btn green block v2-persona-save" id="saveTemp">${icon("check")} \u4FDD\u5B58\u6E29\u5EA6 \xB7 ${Number(cfg.temperature ?? 0.7).toFixed(2)}</button>
+      <button class="btn green block v2-persona-save" id="saveTemp">\u4FDD\u5B58\u6E29\u5EA6 \xB7 ${Number(cfg.temperature ?? 0.7).toFixed(2)}</button>
     </div>
   </div>`;
     root.querySelector("#btnBack").onclick = () => back("/ai-agent/persona");
@@ -10022,7 +10061,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       }).join("")}</div>
         <div class="v2-export-bundle">${icon("fileText")}<div><b>\u5939\u5B50\u672C\u5730\u5907\u4EFD\u5305</b><p>\u5305\u542B\u4E0A\u8FF0 ${scopes.length} \u7C7B\u6570\u636E\uFF0C\u751F\u6210\u540E\u53EF\u81EA\u884C\u4FDD\u5B58\u6216\u8F6C\u79FB\u3002</p></div></div>
         <div class="v2-export-footnote">\u751F\u6210\u6587\u4EF6\u540E\u7531\u4F60\u81EA\u884C\u4FDD\u5B58</div>
-        <button class="btn green block v2-persona-save" id="doExport">${icon("download")}\u751F\u6210\u672C\u5730\u5907\u4EFD\u5305</button>
+        <button class="btn green block v2-persona-save" id="doExport">\u751F\u6210\u672C\u5730\u5907\u4EFD\u5305</button>
       </div>
     </div>`;
       root.querySelector("#btnBack").onclick = () => back("/settings/data");
@@ -10107,7 +10146,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-edit-field"><div class="v2-field-head"><span>\u8FDC\u7A0B\u76EE\u5F55</span><span>\u5907\u4EFD\u4FDD\u5B58\u4F4D\u7F6E</span></div><input class="v2-model-input" id="wPath" value="${esc(w.path || "/Clip/")}" placeholder="/Clip/"></div>
       </div>
       <button class="v2-webdav-test ${lastTest.at ? lastTest.ok ? "ok" : "err" : ""}" id="webdavTest">${testHtml()}</button>
-      <button class="btn green block v2-persona-save" id="saveWebdav">${icon("check")}\u4FDD\u5B58 WebDAV \u8BBE\u7F6E</button>
+      <button class="btn green block v2-persona-save" id="saveWebdav">\u4FDD\u5B58 WebDAV \u8BBE\u7F6E</button>
     </div>
   </div>`;
     root.querySelector("#btnBack").onclick = () => back("/settings/data");
@@ -10257,7 +10296,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           <div class="v2-rem-row"><span class="v2-rem-ico">${icon("bell")}</span><div><b>\u63D0\u9192\u65F6\u95F4</b><small>\u672C\u5730\u8BBE\u5907\u65F6\u95F4</small></div><input class="v2-rem-time" type="time" id="remTime" value="${esc(time)}">${icon("right")}</div>
           <button class="v2-rem-row" id="notifyRow"><span class="v2-rem-ico">${icon("check")}</span><div><b>\u7CFB\u7EDF\u901A\u77E5\u6743\u9650</b><small>\u7528\u4E8E\u663E\u793A\u5907\u4EFD\u63D0\u9192</small></div><em>${notifyStatus()}</em>${icon("right")}</button>
         </div>
-        <button class="btn green block v2-persona-save" id="saveReminder">${icon("check")}\u4FDD\u5B58\u5907\u4EFD\u63D0\u9192</button>
+        <button class="btn green block v2-persona-save" id="saveReminder">\u4FDD\u5B58\u5907\u4EFD\u63D0\u9192</button>
       </div>
     </div>`;
       root.querySelector("#btnBack").onclick = () => back("/settings/data");

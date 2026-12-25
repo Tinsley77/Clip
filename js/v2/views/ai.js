@@ -225,7 +225,7 @@ function modelConnectionPage(root, kind, ctx) {
         <div class="v2-persona-note">保存时长只决定当前设备保留密钥的时间，聊天和 API 两个入口共用同一把密钥。密钥不进入本地导出和 WebDAV 备份。</div>
         <button class="v2-connect-test" id="testConnection">${icon('link')} 测试连接</button>
         <div class="v2-test-result" id="testResult" hidden></div>
-        <button class="btn green block v2-persona-save" id="saveConnection">${icon('check')} ${isChat ? '保存聊天连接设置' : '保存 API 连接设置'}</button>
+        <button class="btn green block v2-persona-save" id="saveConnection">${isChat ? '保存聊天连接设置' : '保存 API 连接设置'}</button>
       </div>
     </div>`;
     root.querySelector('#btnBack').onclick = () => back(routes.list);
@@ -483,7 +483,7 @@ export function AiFailureView(root, ctx) {
         <div class="v2-profile-row"><span>发生时间</span><span>${esc(failureDate(f.at))}</span></div>
         <div class="v2-profile-row"><span>使用模型</span><span>${esc(f.model || '未设置')}</span></div>
         <div class="v2-profile-row"><span>失败阶段</span><span>${esc(f.stage || '聊天输出')}</span></div>
-        <div class="v2-profile-row"><span>服务返回</span><span>${esc(f.detail || '—')}</span></div>
+        <div class="v2-profile-row long"><span>服务返回</span><span>${esc(f.detail || '—')}</span></div>
       </div>
       ${f.originalText ? `<div class="v2-info-box">${icon('message')} 原聊天内容：${esc(f.originalText)}</div>` : ''}
       <div class="v2-section-label">可以怎么处理 <span>${f.originalText ? '原内容已保留' : '已保留失败上下文'}</span></div>
@@ -494,9 +494,17 @@ export function AiFailureView(root, ctx) {
       </div>
       <div class="v2-failure-footnote">重试仍使用聊天模型，不调用工具 API。</div>
       <button class="btn primary block" id="retryFailure">${icon('refresh')}使用原内容重试</button>
+      <button class="btn danger block v2-failure-del" id="deleteFailure">删除这条记录</button>
     </div>
   </div>`;
   root.querySelector('#btnBack').onclick = () => back('/ai-agent/failures');
+  root.querySelector('#deleteFailure').onclick = async () => {
+    if (!(await confirmDialog({ title: '删除这条失败记录？', text: '只删除本地记录，不影响已发送的聊天内容和模型服务。', ok: '确认删除', danger: true }))) return;
+    db.data.ai.failures = (db.data.ai.failures || []).filter(x => x.id !== f.id);
+    save();
+    toast('已删除', { ic: 'trash' });
+    back('/ai-agent/failures');
+  };
   root.querySelector('#retryFailure').onclick = () => {
     if (!retryFailure(f.id)) { toast('这条失败记录无法重试', { ic: 'info' }); return; }
     toast('已重新发送请求，稍后查看回复', { ic: 'refresh' });
@@ -582,7 +590,7 @@ export function AiPersonaEditView(root) {
         <button data-to="/profile/ta">${icon('users')}<span><b>小名 / 爱称</b><small>帮助 AI 保持称呼一致</small></span><em>${(role.nicknames || []).length} 个 ›</em></button>
       </div>
       <div class="v2-persona-note">这里保存的是聊天人设，不会自动同步到 TA 资料。</div>
-      <button class="btn green block v2-persona-save" id="savePersona">${icon('check')} 保存人设提示词</button>
+      <button class="btn green block v2-persona-save" id="savePersona">保存人设提示词</button>
     </div>
   </div>`;
   root.querySelector('#btnBack').onclick = () => back('/ai-agent/persona');
@@ -615,7 +623,7 @@ export function AiTemperatureView(root) {
       <div class="v2-temp-choices">${[['0.20', '更稳定'], ['0.70', '较均衡'], ['1.20', '更发散']].map(([v, n]) => `<button data-temp="${v}" class="${Math.abs(Number(cfg.temperature ?? 0.7) - Number(v)) < 0.01 ? 'on' : ''}"><b>${v}</b><span>${n}</span></button>`).join('')}</div>
       <div class="v2-info-box">${icon('sparkles')} 实际表现因聊天模型而异，高温通常更具变化。</div>
       <div class="v2-persona-note">温度只作用于后续聊天输出，不影响已生成的历史消息。</div>
-      <button class="btn green block v2-persona-save" id="saveTemp">${icon('check')} 保存温度 · ${Number(cfg.temperature ?? 0.7).toFixed(2)}</button>
+      <button class="btn green block v2-persona-save" id="saveTemp">保存温度 · ${Number(cfg.temperature ?? 0.7).toFixed(2)}</button>
     </div>
   </div>`;
   root.querySelector('#btnBack').onclick = () => back('/ai-agent/persona');

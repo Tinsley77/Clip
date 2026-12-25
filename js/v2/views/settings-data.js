@@ -206,7 +206,7 @@ export function DataExportView(root) {
         }).join('')}</div>
         <div class="v2-export-bundle">${icon('fileText')}<div><b>夹子本地备份包</b><p>包含上述 ${scopes.length} 类数据，生成后可自行保存或转移。</p></div></div>
         <div class="v2-export-footnote">生成文件后由你自行保存</div>
-        <button class="btn green block v2-persona-save" id="doExport">${icon('download')}生成本地备份包</button>
+        <button class="btn green block v2-persona-save" id="doExport">生成本地备份包</button>
       </div>
     </div>`;
     root.querySelector('#btnBack').onclick = () => back('/settings/data');
@@ -282,7 +282,7 @@ export function WebdavSettingsView(root) {
         <div class="v2-edit-field"><div class="v2-field-head"><span>远程目录</span><span>备份保存位置</span></div><input class="v2-model-input" id="wPath" value="${esc(w.path || '/Clip/')}" placeholder="/Clip/"></div>
       </div>
       <button class="v2-webdav-test ${lastTest.at ? (lastTest.ok ? 'ok' : 'err') : ''}" id="webdavTest">${testHtml()}</button>
-      <button class="btn green block v2-persona-save" id="saveWebdav">${icon('check')}保存 WebDAV 设置</button>
+      <button class="btn green block v2-persona-save" id="saveWebdav">保存 WebDAV 设置</button>
     </div>
   </div>`;
   root.querySelector('#btnBack').onclick = () => back('/settings/data');
@@ -397,7 +397,7 @@ export function BackupReminderView(root) {
           <div class="v2-rem-row"><span class="v2-rem-ico">${icon('bell')}</span><div><b>提醒时间</b><small>本地设备时间</small></div><input class="v2-rem-time" type="time" id="remTime" value="${esc(time)}">${icon('right')}</div>
           <button class="v2-rem-row" id="notifyRow"><span class="v2-rem-ico">${icon('check')}</span><div><b>系统通知权限</b><small>用于显示备份提醒</small></div><em>${notifyStatus()}</em>${icon('right')}</button>
         </div>
-        <button class="btn green block v2-persona-save" id="saveReminder">${icon('check')}保存备份提醒</button>
+        <button class="btn green block v2-persona-save" id="saveReminder">保存备份提醒</button>
       </div>
     </div>`;
     root.querySelector('#btnBack').onclick = () => back('/settings/data');

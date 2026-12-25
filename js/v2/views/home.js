@@ -64,7 +64,7 @@ export default function Home(root) {
             <button class="v2-poke" data-tool="poke">${icon('tap')}戳一戳</button>
             <button class="v2-tool" data-tool="emoji" aria-label="表情">${icon('smile')}</button>
             <button class="v2-tool" data-tool="more" aria-label="更多">${icon('plusSquare')}</button>
-            <button class="v2-send" id="btnSend" disabled>发送${icon('send')}</button>
+            <button class="v2-send" id="btnSend" disabled>发送</button>
           </div>
         </div>
       </div>
@@ -332,7 +332,7 @@ export default function Home(root) {
       headExtra: `<button class="v2-big-head-toggle" id="bigToggle"><span id="bigToggleLabel">适合较长内容</span>${icon('scan')}</button>`,
       body: `<div class="v2-big-input-wrap"><textarea id="bigInput" maxlength="1000" placeholder="请输入内容...">${esc(input.value)}</textarea></div>
         <div class="v2-big-input-status"><span id="bigStatus">${q ? `引用：${esc((q.text || '').slice(0, 24))}` : '继续输入'}</span><span id="bigCount">${input.value.length} 字</span></div>`,
-      footer: `<button class="btn" id="bigCancel">取消</button><button class="btn green" id="bigSend">${icon('send')}发送消息</button>`,
+      footer: `<button class="btn" id="bigCancel">取消</button><button class="btn green" id="bigSend">发送消息</button>`,
       onMount(api) {
         api.el.insertAdjacentHTML('afterbegin', '<div class="v2-sheet-grab" id="bigGrab" aria-hidden="true"><i></i></div>');
         const ta = api.body.querySelector('#bigInput');
@@ -716,7 +716,7 @@ export function SendCollectionView(root) {
           </button>`;
         }).join('')}</div>` : emptyState({ ic: 'bookmark', title: '还没有收藏内容', text: '先在消息、信封或留言中收藏，再从这里发送给 TA。' })}
     </div>
-    ${list.length ? `<div class="v2-send-fav-foot"><button class="btn green block" id="sendFav">${icon('send')}发送到当前聊天</button></div>` : ''}
+    ${list.length ? `<div class="v2-send-fav-foot"><button class="btn green block" id="sendFav">发送到当前聊天</button></div>` : ''}
   </div>`;
   root.querySelector('#btnBack').onclick = () => back('/home');
   root.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => {

@@ -514,7 +514,6 @@ function normalizeChatProactivePlans(value) {
       name: String(raw.name || '').trim().slice(0, 12),
       start,
       end,
-      lastFiredDate: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.lastFiredDate || '')) ? raw.lastFiredDate : '',
     });
     if (out.length >= 3) break;
   }

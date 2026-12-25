@@ -1010,8 +1010,7 @@
         id,
         name: String(raw.name || "").trim().slice(0, 12),
         start: start2,
-        end,
-        lastFiredDate: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.lastFiredDate || "")) ? raw.lastFiredDate : ""
+        end
       });
       if (out.length >= 3) break;
     }
@@ -3016,25 +3015,14 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       return start2 >= 0 && end > start2;
     });
   }
-  function dueChatProactivePlan(planList, nowMs2) {
+  function activeChatProactivePlan(planList, nowMs2) {
     if (!planList.length) return null;
     const d = new Date(nowMs2);
-    const day = ymd(d);
     const minutes = d.getHours() * 60 + d.getMinutes();
     return planList.find((p) => {
-      if (p.lastFiredDate === day) return false;
       const start2 = chatProactiveTime(p.start), end = chatProactiveTime(p.end);
       return minutes >= start2 && minutes < end;
     }) || null;
-  }
-  function chatProactiveInWindow(planList, nowMs2) {
-    if (!planList.length) return false;
-    const d = new Date(nowMs2);
-    const minutes = d.getHours() * 60 + d.getMinutes();
-    return planList.some((p) => {
-      const start2 = chatProactiveTime(p.start), end = chatProactiveTime(p.end);
-      return minutes >= start2 && minutes < end;
-    });
   }
   function chatProactiveSourceMode() {
     if (db.data.ai.chat.enabled) {
@@ -3119,15 +3107,11 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         if (role && !hasProactiveChatPending()) {
           const plans = validChatProactivePlans();
           const ts2 = now();
-          const plan = dueChatProactivePlan(plans, ts2);
+          const plan = activeChatProactivePlan(plans, ts2);
           if (plan) {
             const mode = chatProactiveSourceMode();
-            if (chatProactiveSourceAvailable(mode)) {
-              addProactiveChatReplyJob(role.id, mode, plan.id);
-              plan.lastFiredDate = ymd(/* @__PURE__ */ new Date());
-              save();
-            }
-          } else if (!chatProactiveInWindow(plans, ts2) && Math.random() < 0.03) {
+            if (chatProactiveSourceAvailable(mode)) addProactiveChatReplyJob(role.id, mode, plan.id);
+          } else if (Math.random() < 0.03) {
             const mode = chatProactiveSourceMode();
             if (chatProactiveSourceAvailable(mode)) addProactiveChatReplyJob(role.id, mode, null);
           }
@@ -9391,7 +9375,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     root.querySelector("#btnHelp").onclick = () => openSheet({
       title: "\u804A\u5929\u8BBE\u7F6E\u600E\u4E48\u7406\u89E3",
       body: `<div class="v2-help-text">
-      <p><b>\u6D88\u606F\u9875</b>\uFF1A\u5373\u65F6\u804A\u5929\u3002\u6BCF\u6761\u7528\u6237\u6D88\u606F\u72EC\u7ACB\u89E6\u53D1\u56DE\u590D\uFF1BAI \u5F00\u542F\u65F6\u56DE\u590D\u6570\u91CF\u3001\u7B49\u5F85\u533A\u95F4\u751F\u6548\uFF0C\u5355\u6761\u5B57\u5361\u6570\u91CF\u4E0D\u751F\u6548\u3002\u5BF9\u65B9\u6BCF\u6761\u6587\u672C\u56DE\u590D\u72EC\u7ACB\u6709 20% \u6982\u7387\u9644\u5E26\u8868\u60C5\u5305\u300120% \u6982\u7387\u9644\u5E26 Emoji\uFF1B\u8868\u60C5\u6DF7\u5165\u5F00\u542F\u65F6 Emoji \u4E0E\u6587\u5B57\u540C\u6761\u53D1\u9001\uFF0C\u5173\u95ED\u5219\u5355\u72EC\u53D1\u9001\u3002\u4E3B\u52A8\u56DE\u590D\u6309\u56FA\u5B9A\u95F4\u9694\u68C0\u67E5\uFF1B\u8BA1\u5212\u65F6\u95F4\u6BB5\u5185\u9996\u6B21\u68C0\u67E5 100% \u89E6\u53D1\uFF0C\u6BCF\u6761\u8BA1\u5212\u6BCF\u5929\u4E00\u6B21\uFF1B\u4E0D\u5728\u4EFB\u4F55\u8BA1\u5212\u65F6\u95F4\u6BB5\u5185\u65F6\uFF0C\u6BCF\u6B21\u68C0\u67E5\u6709 3% \u6982\u7387\u89E6\u53D1\uFF1B\u4EC5\u53D1\u9001\u7ED9\u5F53\u524D\u5BF9\u8BDD\u89D2\u8272\u3002</p>
+      <p><b>\u6D88\u606F\u9875</b>\uFF1A\u5373\u65F6\u804A\u5929\u3002\u6BCF\u6761\u7528\u6237\u6D88\u606F\u72EC\u7ACB\u89E6\u53D1\u56DE\u590D\uFF1BAI \u5F00\u542F\u65F6\u56DE\u590D\u6570\u91CF\u3001\u7B49\u5F85\u533A\u95F4\u751F\u6548\uFF0C\u5355\u6761\u5B57\u5361\u6570\u91CF\u4E0D\u751F\u6548\u3002\u5BF9\u65B9\u6BCF\u6761\u6587\u672C\u56DE\u590D\u72EC\u7ACB\u6709 20% \u6982\u7387\u9644\u5E26\u8868\u60C5\u5305\u300120% \u6982\u7387\u9644\u5E26 Emoji\uFF1B\u8868\u60C5\u6DF7\u5165\u5F00\u542F\u65F6 Emoji \u4E0E\u6587\u5B57\u540C\u6761\u53D1\u9001\uFF0C\u5173\u95ED\u5219\u5355\u72EC\u53D1\u9001\u3002\u4E3B\u52A8\u56DE\u590D\u6309\u56FA\u5B9A\u95F4\u9694\u68C0\u67E5\uFF1B\u8BA1\u5212\u65F6\u95F4\u6BB5\u5185\u6BCF\u6B21\u68C0\u67E5 100% \u89E6\u53D1\uFF0C\u4E0D\u5728\u4EFB\u4F55\u8BA1\u5212\u65F6\u95F4\u6BB5\u5185\u65F6\u6BCF\u6B21\u68C0\u67E5\u6709 3% \u6982\u7387\u89E6\u53D1\uFF1B\u4EC5\u53D1\u9001\u7ED9\u5F53\u524D\u5BF9\u8BDD\u89D2\u8272\u3002</p>
       <p><b>\u7559\u8A00\u677F</b>\uFF1A\u6BCF\u5929\u56FA\u5B9A 1 \u6761\uFF0C\u989D\u5916\u8BA1\u5212\u662F\u53EF\u589E\u52A0\u7684\u5F02\u6B65\u7559\u8A00\uFF1B\u6BCF\u6761\u7559\u8A00\u72EC\u7ACB\u62BD\u4E3B\u5B57\u5361\u3002\u5230\u9ED8\u8BA4\u53D1\u9001\u65F6\u95F4\u65F6\uFF0C\u4E5F\u4F1A\u4E3A\u6BCF\u4E2A\u89D2\u8272\u968F\u673A\u5207\u6362\u4E00\u6B21\u5BF9\u65B9\u72B6\u6001\u3002</p>
       <p><b>\u4FE1\u5C01</b>\uFF1A\u5B8C\u6210\u5373\u5BC4\u51FA\uFF1B\u56DE\u4FE1\u7B49\u5F85\u4ECE\u7528\u6237\u5BC4\u51FA\u540E\u5F00\u59CB\uFF1B\u4E3B\u52A8\u5199\u4FE1\u4E0E\u56DE\u4FE1\u7B49\u5F85\u4E92\u4E0D\u66FF\u4EE3\u3002</p>
       <p>\u6ED1\u5757\u7684\u603B\u533A\u95F4\u7531\u7528\u6237\u8BBE\u7F6E\uFF1B\u5F53\u524D\u663E\u793A\u7684\u662F\u533A\u95F4\u5185\u7684\u793A\u4F8B\u503C\u3002</p>
@@ -9431,10 +9415,10 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           <div class="v2-range" id="chatProactiveRange"><input type="range" min="1" max="7200" step="1" value="${Math.min(7200, Math.max(1, Number(st.proactiveInterval) || 300))}" aria-label="\u4E3B\u52A8\u56DE\u590D\u95F4\u9694"><div class="v2-range-track"></div></div>
         </div>
         <div class="v2-plan-head"><span>\u5B9A\u65F6\u8BA1\u5212</span><span>${(st.proactivePlans || []).length} / 3</span></div>
-        ${(st.proactivePlans || []).length ? st.proactivePlans.map((p, i) => `<button class="v2-plan-row" data-chat-plan="${i}"><span class="v2-plan-main"><b>${esc(p.name || "\u4E3B\u52A8\u56DE\u590D\u8BA1\u5212")}</b><span>${esc(p.start)} \u2013 ${esc(p.end)}</span></span><span class="v2-plan-side"><span class="v2-plan-max">\u6BCF\u5929</span><span>\u65F6\u6BB5\u5185 100%</span></span></button>`).join("") : '<div class="v2-empty-line">\u8FD8\u6CA1\u6709\u8BA1\u5212\u3002\u6BCF\u6B21\u95F4\u9694\u6309 3% \u6982\u7387\u968F\u673A\u89E6\u53D1\uFF1B\u6DFB\u52A0\u8BA1\u5212\u540E\uFF0C\u65F6\u6BB5\u5185\u9996\u6B21\u68C0\u67E5 100%\uFF0C\u65F6\u6BB5\u5916\u4ECD\u6309 3% \u6982\u7387\u3002</div>'}
+        ${(st.proactivePlans || []).length ? st.proactivePlans.map((p, i) => `<button class="v2-plan-row" data-chat-plan="${i}"><span class="v2-plan-main"><b>${esc(p.name || "\u4E3B\u52A8\u56DE\u590D\u8BA1\u5212")}</b><span>${esc(p.start)} \u2013 ${esc(p.end)}</span></span><span class="v2-plan-side"><span class="v2-plan-max">\u6BCF\u5929</span><span>\u6BCF\u6B21\u68C0\u67E5 100%</span></span></button>`).join("") : '<div class="v2-empty-line">\u8FD8\u6CA1\u6709\u8BA1\u5212\u3002\u6BCF\u6B21\u95F4\u9694\u6309 3% \u6982\u7387\u968F\u673A\u89E6\u53D1\uFF1B\u6DFB\u52A0\u8BA1\u5212\u540E\uFF0C\u65F6\u6BB5\u5185\u6BCF\u6B21\u68C0\u67E5 100%\uFF0C\u65F6\u6BB5\u5916\u4ECD\u6309 3% \u6982\u7387\u3002</div>'}
         <button class="v2-add-plan" id="addChatProactivePlan" ${(st.proactivePlans || []).length >= 3 ? "disabled" : ""}>${icon("plus")}\u65B0\u5EFA\u8BA1\u5212</button>
       </div>
-      <div class="v2-letter-note">\u8BA1\u5212\u65F6\u95F4\u6BB5\u5185\uFF0C\u9996\u6B21\u95F4\u9694\u68C0\u67E5 100% \u89E6\u53D1\uFF0C\u6BCF\u6761\u8BA1\u5212\u6BCF\u5929\u4E00\u6B21\uFF1B\u4E0D\u5728\u4EFB\u4F55\u8BA1\u5212\u65F6\u95F4\u6BB5\u5185\u65F6\uFF0C\u6BCF\u6B21\u95F4\u9694\u6709 3% \u6982\u7387\u89E6\u53D1\u3002\u8BA1\u5212\u6309\u5F53\u524D\u5BF9\u8BDD\u89D2\u8272\u53D1\u9001\u3002</div>`;
+      <div class="v2-letter-note">\u8BA1\u5212\u65F6\u95F4\u6BB5\u5185\uFF0C\u6BCF\u6B21\u95F4\u9694\u68C0\u67E5 100% \u89E6\u53D1\uFF1B\u4E0D\u5728\u4EFB\u4F55\u8BA1\u5212\u65F6\u95F4\u6BB5\u5185\u65F6\uFF0C\u6BCF\u6B21\u95F4\u9694\u6709 3% \u6982\u7387\u89E6\u53D1\u3002\u8BA1\u5212\u6309\u5F53\u524D\u5BF9\u8BDD\u89D2\u8272\u53D1\u9001\u3002</div>`;
       bindMsg();
     }
     function bindMsg() {
@@ -9508,8 +9492,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       openSheet({
         title: existing ? "\u7F16\u8F91\u4E3B\u52A8\u56DE\u590D\u8BA1\u5212" : "\u65B0\u5EFA\u4E3B\u52A8\u56DE\u590D\u8BA1\u5212",
         body: `<div class="v2-edit-field"><div class="v2-field-head"><span>\u8BA1\u5212\u540D\u79F0</span><span>\u6700\u591A 12 \u5B57</span></div><input class="input" id="chatPlanName" maxlength="12" value="${esc(draft.name)}" placeholder="\u4F8B\u5982\uFF1A\u5348\u95F4\u7A7A\u9699"></div>
-        <div class="v2-edit-field"><div class="v2-field-head"><span>\u6BCF\u5929\u65F6\u95F4\u6BB5</span><span>\u65F6\u6BB5\u5185\u9996\u6B21\u68C0\u67E5 100%</span></div><div class="v2-time-row"><input type="time" id="chatPlanStart" value="${esc(draft.start)}"><span>\u81F3</span><input type="time" id="chatPlanEnd" value="${esc(draft.end)}"></div></div>
-        <p class="v2-edit-hint">\u8BA1\u5212\u65F6\u6BB5\u5185\u9996\u6B21\u68C0\u67E5 100%\uFF1B\u4E0D\u5728\u4EFB\u4F55\u8BA1\u5212\u65F6\u6BB5\u5185\u65F6\u6309 3% \u968F\u673A\u89E6\u53D1\u3002\u5B9E\u9645\u89E6\u53D1\u65F6\u523B\u4ECD\u53D7\u4E3B\u52A8\u56DE\u590D\u95F4\u9694\u5F71\u54CD\u3002</p>
+        <div class="v2-edit-field"><div class="v2-field-head"><span>\u6BCF\u5929\u65F6\u95F4\u6BB5</span><span>\u65F6\u6BB5\u5185\u6BCF\u6B21\u68C0\u67E5 100%</span></div><div class="v2-time-row"><input type="time" id="chatPlanStart" value="${esc(draft.start)}"><span>\u81F3</span><input type="time" id="chatPlanEnd" value="${esc(draft.end)}"></div></div>
+        <p class="v2-edit-hint">\u8BA1\u5212\u65F6\u6BB5\u5185\u6BCF\u6B21\u95F4\u9694\u68C0\u67E5 100%\uFF1B\u4E0D\u5728\u4EFB\u4F55\u8BA1\u5212\u65F6\u6BB5\u5185\u65F6\u6309 3% \u968F\u673A\u89E6\u53D1\u3002\u5B9E\u9645\u89E6\u53D1\u65F6\u523B\u4ECD\u53D7\u4E3B\u52A8\u56DE\u590D\u95F4\u9694\u5F71\u54CD\u3002</p>
         <div class="form-actions" style="display:flex;gap:8px;margin-top:14px">${existing ? '<button class="btn danger" id="chatPlanDel">\u5220\u9664</button>' : '<button class="btn" id="chatPlanCancel">\u53D6\u6D88</button>'}<button class="btn primary" id="chatPlanSave" style="flex:1">${existing ? "\u4FDD\u5B58\u4FEE\u6539" : "\u521B\u5EFA\u8BA1\u5212"}</button></div>`,
         onMount(a) {
           a.body.querySelector("#chatPlanCancel")?.addEventListener("click", () => a.close());
@@ -9522,7 +9506,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
               return;
             }
             if (existing) Object.assign(existing, { name, start: start2, end });
-            else st.proactivePlans.push({ id: "pp" + Date.now(), name, start: start2, end, lastFiredDate: "" });
+            else st.proactivePlans.push({ id: "pp" + Date.now(), name, start: start2, end });
             save();
             a.close(() => {
               refreshChatProactiveJobs();
@@ -10473,9 +10457,9 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
   window.addEventListener("orientationchange", syncAppHeight);
   function waitForSplashImages() {
     const imgs = Array.from(document.querySelectorAll("#bootSplash img"));
-    return Promise.all(imgs.map(img => {
+    return Promise.all(imgs.map((img) => {
       if (img.complete) return Promise.resolve();
-      return new Promise(resolve => {
+      return new Promise((resolve) => {
         img.addEventListener("load", resolve, { once: true });
         img.addEventListener("error", resolve, { once: true });
       });
@@ -10484,9 +10468,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
   function showBootError(message) {
     const screen = document.getElementById("screen");
     if (!screen) return;
-    screen.innerHTML = '<div style="padding:72px 28px;text-align:center"><h3 style="margin:0 0 8px;font-size:18px">加载失败</h3>'
-      + '<p style="margin:0 0 20px;font-size:14px;color:var(--ink-2)">' + message + "</p>"
-      + '<button type="button" id="bootRetry" class="btn primary">重新加载</button></div>';
+    screen.innerHTML = '<div style="padding:72px 28px;text-align:center"><h3 style="margin:0 0 8px;font-size:18px">\u52A0\u8F7D\u5931\u8D25</h3><p style="margin:0 0 20px;font-size:14px;color:var(--ink-2)">' + message + '</p><button type="button" id="bootRetry" class="btn primary">\u91CD\u65B0\u52A0\u8F7D</button></div>';
     const retry = document.getElementById("bootRetry");
     if (retry) retry.addEventListener("click", () => location.reload());
   }
@@ -10506,7 +10488,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       await start();
       mountCallOverlay();
       refreshCallScheduler();
-      await Promise.race([waitForSplashImages(), new Promise(resolve => setTimeout(resolve, 1500))]);
+      await Promise.race([waitForSplashImages(), new Promise((resolve) => setTimeout(resolve, 1500))]);
     } catch (e) {
       console.error("\u9996\u5C4F\u6E32\u67D3\u5931\u8D25", e);
       showBootError("\u9996\u5C4F\u6E32\u67D3\u51FA\u9519\uFF0C\u8BF7\u91CD\u8BD5\u3002");

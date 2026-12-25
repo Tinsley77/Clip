@@ -10471,17 +10471,47 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
   syncAppHeight();
   window.addEventListener("resize", syncAppHeight);
   window.addEventListener("orientationchange", syncAppHeight);
+  function waitForSplashImages() {
+    const imgs = Array.from(document.querySelectorAll("#bootSplash img"));
+    return Promise.all(imgs.map(img => {
+      if (img.complete) return Promise.resolve();
+      return new Promise(resolve => {
+        img.addEventListener("load", resolve, { once: true });
+        img.addEventListener("error", resolve, { once: true });
+      });
+    }));
+  }
+  function showBootError(message) {
+    const screen = document.getElementById("screen");
+    if (!screen) return;
+    screen.innerHTML = '<div style="padding:72px 28px;text-align:center"><h3 style="margin:0 0 8px;font-size:18px">加载失败</h3>'
+      + '<p style="margin:0 0 20px;font-size:14px;color:var(--ink-2)">' + message + "</p>"
+      + '<button type="button" id="bootRetry" class="btn primary">重新加载</button></div>';
+    const retry = document.getElementById("bootRetry");
+    if (retry) retry.addEventListener("click", () => location.reload());
+  }
+  function dismissBootSplash() {
+    if (typeof window.__removeBootSplash === "function") window.__removeBootSplash();
+  }
   (async function boot() {
     try {
       await dbReady;
     } catch (e) {
       console.error("\u6570\u636E\u52A0\u8F7D\u5931\u8D25", e);
+      showBootError("\u65E0\u6CD5\u8BFB\u53D6\u672C\u673A\u6570\u636E\uFF0C\u8BF7\u786E\u8BA4\u6D4F\u89C8\u5668\u5141\u8BB8\u5B58\u50A8\u540E\u91CD\u8BD5\u3002");
+      dismissBootSplash();
       return;
     }
-    start();
-    mountCallOverlay();
-    refreshCallScheduler();
-    if (typeof window.__removeBootSplash === "function") window.__removeBootSplash();
+    try {
+      await start();
+      mountCallOverlay();
+      refreshCallScheduler();
+      await Promise.race([waitForSplashImages(), new Promise(resolve => setTimeout(resolve, 1500))]);
+    } catch (e) {
+      console.error("\u9996\u5C4F\u6E32\u67D3\u5931\u8D25", e);
+      showBootError("\u9996\u5C4F\u6E32\u67D3\u51FA\u9519\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+    }
+    dismissBootSplash();
     refreshAiConfigReminder(true);
     window.__clip = { db, go, save, fastForward, tick };
     setTimeout(() => {

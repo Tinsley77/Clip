@@ -53,7 +53,7 @@ export async function createCards({ tags = {}, prompt = '', count = 5, mode = 'm
   return { cards, usage: res.usage, raw: res.content };
 }
 
-export async function rewriteCards({ groupName = '', cards = [], prompt = '' } = {}) {
+export async function rewriteCards({ groupName = '', cards = [], prompt = '', timeoutMs } = {}) {
   if (!cards.length) throw new AiError('这个分组没有字卡', { code: 'EMPTY_GROUP' });
   const cfg = toolConfig();
   const payload = cards.map((c, i) => ({ id: c.id, index: i + 1, text: c.text }));
@@ -68,7 +68,7 @@ export async function rewriteCards({ groupName = '', cards = [], prompt = '' } =
     ...cfg,
     messages: [{ role: 'system', content: sys }, { role: 'user', content: user }],
     temperature: 0.5,
-    timeoutMs: 120000,
+    timeoutMs: Number(timeoutMs) > 0 ? Number(timeoutMs) : 120000,
   });
   if (res.usage.input || res.usage.output) {
     recordUsage({ roleId: null, model: cfg.model, input: res.usage.input, output: res.usage.output, turns: 0, kind: 'tool' });

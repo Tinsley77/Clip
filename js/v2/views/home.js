@@ -489,8 +489,14 @@ export default function Home(root) {
         };
         drawTab(panelTab);
         a.body.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => drawTab(b.dataset.tab));
-        a.el.querySelector('#panelCardLib').onclick = () => a.close(() => go('/cards'));
-        a.el.querySelector('#panelAdd').onclick = () => a.close(() => go('/cards'));
+        // 从哪个分类点进来，就落到字卡库对应的分类页；「最近」没有对应分类，走默认
+        const catOfTab = { '动作词': 'poke', '表情包': 'sticker', 'Emoji': 'emoji' };
+        const toCardLib = () => {
+          const c = catOfTab[panelTab];
+          go(c ? '/cards?cat=' + c : '/cards');
+        };
+        a.el.querySelector('#panelCardLib').onclick = () => a.close(toCardLib);
+        a.el.querySelector('#panelAdd').onclick = () => a.close(toCardLib);
         grid.addEventListener('click', e => {
           const b = e.target.closest('[data-card]'); if (!b) return;
           const c = db.data.wordCards.find(x => x.id === b.dataset.card); if (!c) return;

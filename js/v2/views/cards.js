@@ -1167,6 +1167,9 @@ export function AutoHistoryDetailView(root, ctx) {
 }
 
 export function BatchCardsView(root) {
+  // 单批上限。模型必须把每条字卡原样或改后回吐一遍，
+  // 条数一多就会撑爆「120 秒超时」或服务商的输出长度上限，所以按批切分串行处理。
+  const BATCH_SIZE = 30;
   let groupId = '';
   let prompt = '';
   let stage = 'pick';
@@ -1175,19 +1178,78 @@ export function BatchCardsView(root) {
   let done = null;
   let error = '';
   let loading = false;
+  let alive = true;
+  let progress = null;
   const groups = (db.data.cardGroups || []).filter(g => (g.cat || 'main') === 'main').map(g => ({ ...g, count: mainCards().filter(c => c.groupId === g.id).length }));
   const cardsOf = gid => mainCards().filter(c => (gid ? c.groupId === gid : !c.groupId));
   const groupLabel = gid => gid ? (db.data.cardGroups.find(g => g.id === gid)?.name || '分组') : '未分组';
+  // 历史处理提示词：存最近用过的要求，下次点一下就能套回去
+  const HIST_MAX = 20;
+  const HIST_SHOW = 3;
+  const histList = () => (Array.isArray(db.data.batchPrompts) ? db.data.batchPrompts : []).filter(x => x && typeof x.text === 'string' && x.text.trim());
+  function histPush(text) {
+    const t = String(text || '').trim();
+    if (!t) return;
+    const rest = histList().filter(x => x.text !== t);
+    rest.unshift({ id: uid('bp'), text: t, at: Date.now() });
+    db.data.batchPrompts = rest.slice(0, HIST_MAX);
+    save();
+  }
+  function histRemove(id) {
+    db.data.batchPrompts = histList().filter(x => x.id !== id);
+    save();
+  }
+  const chunkOf = arr => {
+    const out = [];
+    for (let i = 0; i < arr.length; i += BATCH_SIZE) out.push(arr.slice(i, i + BATCH_SIZE));
+    return out.length ? out : [[]];
+  };
+  // 只更新进度条那几处，不整体重绘，避免动画和滚动位置反复重置
+  function paintProgress() {
+    if (!progress) return;
+    const t = root.querySelector('#batchProgText');
+    const s = root.querySelector('#batchProgSub');
+    const b = root.querySelector('#batchProgBar');
+    if (t) t.textContent = `第 ${progress.cur} / ${progress.total} 批`;
+    if (s) s.textContent = `已完成 ${progress.doneCount} / ${progress.totalCount} 条`;
+    if (b) b.style.width = (progress.totalCount ? (progress.doneCount / progress.totalCount) * 100 : 0) + '%';
+  }
   async function runBatch() {
-    try {
-      const out = await rewriteCards({ groupName: groupLabel(groupId), cards: cardsOf(groupId), prompt });
-      result = out.items.map(it => ({ ...it, selected: it.text !== it.original }));
-      batchShowAll = false;
-      loading = false;
-      stage = 'result'; draw();
-    } catch (e) {
-      error = e.message || '处理失败'; loading = false; stage = 'prompt'; draw();
+    const all = cardsOf(groupId);
+    const chunks = chunkOf(all);
+    progress = { total: chunks.length, cur: 0, doneCount: 0, totalCount: all.length };
+    const merged = [];
+    let stopped = '';
+    for (let i = 0; i < chunks.length; i++) {
+      if (!alive) return;
+      progress.cur = i + 1;
+      paintProgress();
+      try {
+        const out = await rewriteCards({
+          groupName: groupLabel(groupId),
+          cards: chunks[i],
+          prompt,
+          // 每条给 6 秒预算，慢模型也不至于被判超时
+          timeoutMs: Math.max(120000, chunks[i].length * 6000),
+        });
+        if (!alive) return;
+        merged.push(...out.items);
+        progress.doneCount += chunks[i].length;
+        paintProgress();
+      } catch (e) {
+        stopped = (e && e.message) || '处理失败';
+        break;
+      }
     }
+    if (!alive) return;
+    loading = false;
+    // 一条都没拿到才退回填写页；部分成功仍然进入对比页，别让前面的功夫白费
+    if (!merged.length) { error = stopped || '处理失败'; stage = 'prompt'; draw(); return; }
+    result = merged.map(it => ({ ...it, selected: it.text !== it.original }));
+    batchShowAll = false;
+    error = stopped ? `第 ${progress.cur} 批中断：${stopped}。已完成的 ${merged.length} 条仍可确认覆盖。` : '';
+    stage = 'result';
+    draw();
   }
 
   function draw() {
@@ -1229,6 +1291,7 @@ export function BatchCardsView(root) {
     }
     if (stage === 'prompt') {
       const cards = cardsOf(groupId);
+      const hist = histList().slice(0, HIST_SHOW);
       box.innerHTML = `<div class="v2-batch-step"><small>步骤 02 / 03 · 填写提示词</small></div>
         <div class="v2-batch-group-card">${icon('folder')}<div><b>${esc(groupLabel(groupId))}</b><span>处理范围已确认</span></div><strong>${cards.length} 条</strong></div>
         <div class="v2-batch-title-row"><h2>想怎么处理这组字卡？</h2><span>必填</span></div>
@@ -1236,6 +1299,10 @@ export function BatchCardsView(root) {
           <textarea class="v2-batch-prompt-input" id="batchPrompt" maxlength="300" placeholder="例如：把语气改得更温和自然，减少命令式表达；每条不超过 24 字。">${esc(prompt)}</textarea>
           <div class="v2-batch-prompt-count" id="batchPromptCount">${prompt.length} / 300</div>
         </div>
+        ${hist.length ? `<div class="v2-batch-history">
+          <div class="v2-batch-history-head">${icon('clock')}<span>历史提示词</span><em>点一下填入</em></div>
+          ${hist.map(h => `<div class="v2-batch-history-row" data-hp="${esc(h.id)}"><p>${esc(h.text)}</p><button class="v2-batch-history-del" data-hpd="${esc(h.id)}" aria-label="删除这条提示词">${icon('trash')}</button></div>`).join('')}
+        </div>` : ''}
         <div class="v2-section-label">本次处理边界 <span>避免误改</span></div>
         <div class="v2-batch-boundaries">
           <div>${icon('fileText')}<span>处理内容</span><b>仅字卡正文</b></div>
@@ -1250,46 +1317,73 @@ export function BatchCardsView(root) {
         prompt = ta.value;
         box.querySelector('#batchPromptCount').textContent = `${prompt.length} / 300`;
       });
+      box.querySelectorAll('[data-hp]').forEach(el => el.addEventListener('click', e => {
+        if (e.target.closest('[data-hpd]')) return;
+        const hit = histList().find(x => x.id === el.dataset.hp);
+        if (hit) { prompt = hit.text; draw(); }
+      }));
+      box.querySelectorAll('[data-hpd]').forEach(b => b.addEventListener('click', e => {
+        e.stopPropagation();
+        histRemove(b.dataset.hpd);
+        draw();
+      }));
       box.querySelector('#batchRun').onclick = () => {
         if (!prompt.trim()) { error = '先写处理要求'; draw(); return; }
+        histPush(prompt);
         error = ''; stage = 'confirm'; draw();
       };
       return;
     }
     if (stage === 'confirm') {
       const cards = cardsOf(groupId);
+      const batches = Math.ceil(cards.length / BATCH_SIZE) || 1;
       box.innerHTML = `<div class="v2-batch-confirm-hero">
         <span>本次处理范围</span>
         <div class="v2-batch-confirm-top"><h2>${esc(groupLabel(groupId))}</h2><div><b>${cards.length}</b><small>条字卡</small></div></div>
         <p>AI 将逐条分析并返回新正文，同时说明每一条具体改了什么。</p>
       </div>
       <div class="v2-batch-confirm-card"><b>处理提示词</b><p>${esc(prompt)}</p></div>
+      ${batches > 1 ? `<div class="v2-batch-confirm-tip">${icon('alert')}<div><b>将分为 ${batches} 批依次处理</b><p>每批 ${BATCH_SIZE} 条，全程约 ${Math.ceil(batches * 0.7)}–${Math.ceil(batches * 1.6)} 分钟。处理期间请不要离开本页。</p></div></div>` : ''}
       <div class="v2-batch-confirm-tip">${icon('eye')}<div><b>先预览，再决定是否覆盖</b><p>此步只生成对比结果。只有你最终确认后，原文才会被替换。</p></div></div>
       <div class="v2-batch-confirm-steps">
         <div class="v2-batch-confirm-step"><i>1</i><span>读取 ${cards.length} 条</span></div>
         <em>${icon('right')}</em>
-        <div class="v2-batch-confirm-step"><i>2</i><span>生成对比</span></div>
+        <div class="v2-batch-confirm-step"><i>2</i><span>生成对比${batches > 1 ? ` · ${batches} 批` : ''}</span></div>
         <em>${icon('right')}</em>
         <div class="v2-batch-confirm-step"><i>3</i><span>等待确认</span></div>
       </div>
       <div class="v2-batch-confirm-note">此步仍不会修改主字卡</div>
       <button class="btn v2-batch-start" id="batchStart">${icon('sparkles')}开始 AI 处理</button>`;
-      box.querySelector('#batchStart').onclick = () => { loading = true; error = ''; stage = 'processing'; draw(); runBatch(); };
+      box.querySelector('#batchStart').onclick = () => {
+        loading = true; error = '';
+        // 先按将要切分的批次数预置进度，否则首次渲染 processing 时 progress 还是 null，
+        // 进度条整块不会输出，之后 paintProgress 找不到节点就成了空转。
+        const allCards = cardsOf(groupId);
+        progress = { total: chunkOf(allCards).length, cur: 1, doneCount: 0, totalCount: allCards.length };
+        stage = 'processing';
+        draw();
+        runBatch();
+      };
       return;
     }
     if (stage === 'processing') {
       const cards = cardsOf(groupId);
+      const multi = !!progress && progress.total > 1;
       box.innerHTML = `<div class="v2-batch-processing">
         <div class="v2-batch-processing-orb"></div>
         <h2>正在处理「${esc(groupLabel(groupId))}」</h2>
-        <p>已读取 ${cards.length} 条字卡，正在逐条生成新正文、前后对比和具体修改说明。</p>
+        <p>共 ${cards.length} 条字卡${multi ? `，已自动分成 ${progress.total} 批依次处理。` : '，正在逐条生成新正文与修改说明。'}</p>
+        ${multi ? `<div class="v2-batch-progress">
+          <div class="v2-batch-progress-head"><b id="batchProgText">第 ${progress.cur} / ${progress.total} 批</b><span id="batchProgSub">已完成 ${progress.doneCount} / ${progress.totalCount} 条</span></div>
+          <div class="v2-batch-progress-track"><i id="batchProgBar" style="width:${progress.totalCount ? (progress.doneCount / progress.totalCount) * 100 : 0}%"></i></div>
+        </div>` : ''}
         <div class="v2-batch-processing-list">
           <div class="done"><i></i>读取组内 ${cards.length} 条字卡</div>
-          <div class="done"><i></i>应用处理提示词与字数约束</div>
+          <div class="done"><i></i>${multi ? `按每批 ${BATCH_SIZE} 条自动切分` : '应用处理提示词与字数约束'}</div>
           <div class="active"><i></i>生成新正文与修改说明</div>
           <div><i></i>汇总前后对比结果</div>
         </div>
-        <div class="v2-batch-processing-foot">处理完成前，主字卡保持原样</div>
+        <div class="v2-batch-processing-foot">处理完成前，主字卡保持原样${multi ? '；请勿离开此页面' : ''}</div>
       </div>`;
       return;
     }
@@ -1359,5 +1453,6 @@ export function BatchCardsView(root) {
     };
   }
   draw();
-  return () => {};
+  // 离开页面时停掉后续批次，避免在后台继续发请求、跑完又往已卸载的视图里写字
+  return () => { alive = false; };
 }

@@ -5112,8 +5112,13 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           };
           drawTab(panelTab);
           a.body.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => drawTab(b.dataset.tab));
-          a.el.querySelector("#panelCardLib").onclick = () => a.close(() => go("/cards"));
-          a.el.querySelector("#panelAdd").onclick = () => a.close(() => go("/cards"));
+          const catOfTab = { "\u52A8\u4F5C\u8BCD": "poke", "\u8868\u60C5\u5305": "sticker", "Emoji": "emoji" };
+          const toCardLib = () => {
+            const c = catOfTab[panelTab];
+            go(c ? "/cards?cat=" + c : "/cards");
+          };
+          a.el.querySelector("#panelCardLib").onclick = () => a.close(toCardLib);
+          a.el.querySelector("#panelAdd").onclick = () => a.close(toCardLib);
           grid.addEventListener("click", (e) => {
             const b = e.target.closest("[data-card]");
             if (!b) return;
@@ -6745,7 +6750,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     if (!cards.length) throw new AiError("\u6CA1\u6709\u751F\u6210\u6709\u6548\u5B57\u5361", { detail: res.content.slice(0, 300), code: "EMPTY" });
     return { cards, usage: res.usage, raw: res.content };
   }
-  async function rewriteCards({ groupName: groupName2 = "", cards = [], prompt = "" } = {}) {
+  async function rewriteCards({ groupName: groupName2 = "", cards = [], prompt = "", timeoutMs } = {}) {
     if (!cards.length) throw new AiError("\u8FD9\u4E2A\u5206\u7EC4\u6CA1\u6709\u5B57\u5361", { code: "EMPTY_GROUP" });
     const cfg = toolConfig();
     const payload = cards.map((c, i) => ({ id: c.id, index: i + 1, text: c.text }));
@@ -6760,7 +6765,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       ...cfg,
       messages: [{ role: "system", content: sys }, { role: "user", content: user }],
       temperature: 0.5,
-      timeoutMs: 12e4
+      timeoutMs: Number(timeoutMs) > 0 ? Number(timeoutMs) : 12e4
     });
     if (res.usage.input || res.usage.output) {
       recordUsage({ roleId: null, model: cfg.model, input: res.usage.input, output: res.usage.output, turns: 0, kind: "tool" });
@@ -8190,6 +8195,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     };
   }
   function BatchCardsView(root) {
+    const BATCH_SIZE = 30;
     let groupId = "";
     let prompt = "";
     let stage = "pick";
@@ -8198,23 +8204,79 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     let done = null;
     let error = "";
     let loading = false;
+    let alive = true;
+    let progress = null;
     const groups = (db.data.cardGroups || []).filter((g) => (g.cat || "main") === "main").map((g) => ({ ...g, count: mainCards().filter((c) => c.groupId === g.id).length }));
     const cardsOf = (gid) => mainCards().filter((c) => gid ? c.groupId === gid : !c.groupId);
     const groupLabel = (gid) => gid ? db.data.cardGroups.find((g) => g.id === gid)?.name || "\u5206\u7EC4" : "\u672A\u5206\u7EC4";
+    const HIST_MAX = 20;
+    const HIST_SHOW = 3;
+    const histList = () => (Array.isArray(db.data.batchPrompts) ? db.data.batchPrompts : []).filter((x) => x && typeof x.text === "string" && x.text.trim());
+    function histPush(text) {
+      const t = String(text || "").trim();
+      if (!t) return;
+      const rest = histList().filter((x) => x.text !== t);
+      rest.unshift({ id: uid("bp"), text: t, at: Date.now() });
+      db.data.batchPrompts = rest.slice(0, HIST_MAX);
+      save();
+    }
+    function histRemove(id) {
+      db.data.batchPrompts = histList().filter((x) => x.id !== id);
+      save();
+    }
+    const chunkOf = (arr) => {
+      const out = [];
+      for (let i = 0; i < arr.length; i += BATCH_SIZE) out.push(arr.slice(i, i + BATCH_SIZE));
+      return out.length ? out : [[]];
+    };
+    function paintProgress() {
+      if (!progress) return;
+      const t = root.querySelector("#batchProgText");
+      const s = root.querySelector("#batchProgSub");
+      const b = root.querySelector("#batchProgBar");
+      if (t) t.textContent = `\u7B2C ${progress.cur} / ${progress.total} \u6279`;
+      if (s) s.textContent = `\u5DF2\u5B8C\u6210 ${progress.doneCount} / ${progress.totalCount} \u6761`;
+      if (b) b.style.width = (progress.totalCount ? progress.doneCount / progress.totalCount * 100 : 0) + "%";
+    }
     async function runBatch() {
-      try {
-        const out = await rewriteCards({ groupName: groupLabel(groupId), cards: cardsOf(groupId), prompt });
-        result = out.items.map((it) => ({ ...it, selected: it.text !== it.original }));
-        batchShowAll = false;
-        loading = false;
-        stage = "result";
-        draw();
-      } catch (e) {
-        error = e.message || "\u5904\u7406\u5931\u8D25";
-        loading = false;
+      const all = cardsOf(groupId);
+      const chunks = chunkOf(all);
+      progress = { total: chunks.length, cur: 0, doneCount: 0, totalCount: all.length };
+      const merged = [];
+      let stopped = "";
+      for (let i = 0; i < chunks.length; i++) {
+        if (!alive) return;
+        progress.cur = i + 1;
+        paintProgress();
+        try {
+          const out = await rewriteCards({
+            groupName: groupLabel(groupId),
+            cards: chunks[i],
+            prompt,
+            timeoutMs: Math.max(12e4, chunks[i].length * 6e3)
+          });
+          if (!alive) return;
+          merged.push(...out.items);
+          progress.doneCount += chunks[i].length;
+          paintProgress();
+        } catch (e) {
+          stopped = e && e.message || "\u5904\u7406\u5931\u8D25";
+          break;
+        }
+      }
+      if (!alive) return;
+      loading = false;
+      if (!merged.length) {
+        error = stopped || "\u5904\u7406\u5931\u8D25";
         stage = "prompt";
         draw();
+        return;
       }
+      result = merged.map((it) => ({ ...it, selected: it.text !== it.original }));
+      batchShowAll = false;
+      error = stopped ? `\u7B2C ${progress.cur} \u6279\u4E2D\u65AD\uFF1A${stopped}\u3002\u5DF2\u5B8C\u6210\u7684 ${merged.length} \u6761\u4ECD\u53EF\u786E\u8BA4\u8986\u76D6\u3002` : "";
+      stage = "result";
+      draw();
     }
     function draw() {
       root.innerHTML = `<div class="page v2-batch-page">
@@ -8278,6 +8340,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       }
       if (stage === "prompt") {
         const cards = cardsOf(groupId);
+        const hist = histList().slice(0, HIST_SHOW);
         box.innerHTML = `<div class="v2-batch-step"><small>\u6B65\u9AA4 02 / 03 \xB7 \u586B\u5199\u63D0\u793A\u8BCD</small></div>
         <div class="v2-batch-group-card">${icon("folder")}<div><b>${esc(groupLabel(groupId))}</b><span>\u5904\u7406\u8303\u56F4\u5DF2\u786E\u8BA4</span></div><strong>${cards.length} \u6761</strong></div>
         <div class="v2-batch-title-row"><h2>\u60F3\u600E\u4E48\u5904\u7406\u8FD9\u7EC4\u5B57\u5361\uFF1F</h2><span>\u5FC5\u586B</span></div>
@@ -8285,6 +8348,10 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           <textarea class="v2-batch-prompt-input" id="batchPrompt" maxlength="300" placeholder="\u4F8B\u5982\uFF1A\u628A\u8BED\u6C14\u6539\u5F97\u66F4\u6E29\u548C\u81EA\u7136\uFF0C\u51CF\u5C11\u547D\u4EE4\u5F0F\u8868\u8FBE\uFF1B\u6BCF\u6761\u4E0D\u8D85\u8FC7 24 \u5B57\u3002">${esc(prompt)}</textarea>
           <div class="v2-batch-prompt-count" id="batchPromptCount">${prompt.length} / 300</div>
         </div>
+        ${hist.length ? `<div class="v2-batch-history">
+          <div class="v2-batch-history-head">${icon("clock")}<span>\u5386\u53F2\u63D0\u793A\u8BCD</span><em>\u70B9\u4E00\u4E0B\u586B\u5165</em></div>
+          ${hist.map((h) => `<div class="v2-batch-history-row" data-hp="${esc(h.id)}"><p>${esc(h.text)}</p><button class="v2-batch-history-del" data-hpd="${esc(h.id)}" aria-label="\u5220\u9664\u8FD9\u6761\u63D0\u793A\u8BCD">${icon("trash")}</button></div>`).join("")}
+        </div>` : ""}
         <div class="v2-section-label">\u672C\u6B21\u5904\u7406\u8FB9\u754C <span>\u907F\u514D\u8BEF\u6539</span></div>
         <div class="v2-batch-boundaries">
           <div>${icon("fileText")}<span>\u5904\u7406\u5185\u5BB9</span><b>\u4EC5\u5B57\u5361\u6B63\u6587</b></div>
@@ -8299,12 +8366,26 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           prompt = ta.value;
           box.querySelector("#batchPromptCount").textContent = `${prompt.length} / 300`;
         });
+        box.querySelectorAll("[data-hp]").forEach((el) => el.addEventListener("click", (e) => {
+          if (e.target.closest("[data-hpd]")) return;
+          const hit = histList().find((x) => x.id === el.dataset.hp);
+          if (hit) {
+            prompt = hit.text;
+            draw();
+          }
+        }));
+        box.querySelectorAll("[data-hpd]").forEach((b) => b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          histRemove(b.dataset.hpd);
+          draw();
+        }));
         box.querySelector("#batchRun").onclick = () => {
           if (!prompt.trim()) {
             error = "\u5148\u5199\u5904\u7406\u8981\u6C42";
             draw();
             return;
           }
+          histPush(prompt);
           error = "";
           stage = "confirm";
           draw();
@@ -8313,17 +8394,19 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       }
       if (stage === "confirm") {
         const cards = cardsOf(groupId);
+        const batches = Math.ceil(cards.length / BATCH_SIZE) || 1;
         box.innerHTML = `<div class="v2-batch-confirm-hero">
         <span>\u672C\u6B21\u5904\u7406\u8303\u56F4</span>
         <div class="v2-batch-confirm-top"><h2>${esc(groupLabel(groupId))}</h2><div><b>${cards.length}</b><small>\u6761\u5B57\u5361</small></div></div>
         <p>AI \u5C06\u9010\u6761\u5206\u6790\u5E76\u8FD4\u56DE\u65B0\u6B63\u6587\uFF0C\u540C\u65F6\u8BF4\u660E\u6BCF\u4E00\u6761\u5177\u4F53\u6539\u4E86\u4EC0\u4E48\u3002</p>
       </div>
       <div class="v2-batch-confirm-card"><b>\u5904\u7406\u63D0\u793A\u8BCD</b><p>${esc(prompt)}</p></div>
+      ${batches > 1 ? `<div class="v2-batch-confirm-tip">${icon("alert")}<div><b>\u5C06\u5206\u4E3A ${batches} \u6279\u4F9D\u6B21\u5904\u7406</b><p>\u6BCF\u6279 ${BATCH_SIZE} \u6761\uFF0C\u5168\u7A0B\u7EA6 ${Math.ceil(batches * 0.7)}\u2013${Math.ceil(batches * 1.6)} \u5206\u949F\u3002\u5904\u7406\u671F\u95F4\u8BF7\u4E0D\u8981\u79BB\u5F00\u672C\u9875\u3002</p></div></div>` : ""}
       <div class="v2-batch-confirm-tip">${icon("eye")}<div><b>\u5148\u9884\u89C8\uFF0C\u518D\u51B3\u5B9A\u662F\u5426\u8986\u76D6</b><p>\u6B64\u6B65\u53EA\u751F\u6210\u5BF9\u6BD4\u7ED3\u679C\u3002\u53EA\u6709\u4F60\u6700\u7EC8\u786E\u8BA4\u540E\uFF0C\u539F\u6587\u624D\u4F1A\u88AB\u66FF\u6362\u3002</p></div></div>
       <div class="v2-batch-confirm-steps">
         <div class="v2-batch-confirm-step"><i>1</i><span>\u8BFB\u53D6 ${cards.length} \u6761</span></div>
         <em>${icon("right")}</em>
-        <div class="v2-batch-confirm-step"><i>2</i><span>\u751F\u6210\u5BF9\u6BD4</span></div>
+        <div class="v2-batch-confirm-step"><i>2</i><span>\u751F\u6210\u5BF9\u6BD4${batches > 1 ? ` \u00B7 ${batches} \u6279` : ""}</span></div>
         <em>${icon("right")}</em>
         <div class="v2-batch-confirm-step"><i>3</i><span>\u7B49\u5F85\u786E\u8BA4</span></div>
       </div>
@@ -8332,6 +8415,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         box.querySelector("#batchStart").onclick = () => {
           loading = true;
           error = "";
+          const allCards = cardsOf(groupId);
+          progress = { total: chunkOf(allCards).length, cur: 1, doneCount: 0, totalCount: allCards.length };
           stage = "processing";
           draw();
           runBatch();
@@ -8340,17 +8425,22 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       }
       if (stage === "processing") {
         const cards = cardsOf(groupId);
+        const multi = !!progress && progress.total > 1;
         box.innerHTML = `<div class="v2-batch-processing">
         <div class="v2-batch-processing-orb"></div>
         <h2>\u6B63\u5728\u5904\u7406\u300C${esc(groupLabel(groupId))}\u300D</h2>
-        <p>\u5DF2\u8BFB\u53D6 ${cards.length} \u6761\u5B57\u5361\uFF0C\u6B63\u5728\u9010\u6761\u751F\u6210\u65B0\u6B63\u6587\u3001\u524D\u540E\u5BF9\u6BD4\u548C\u5177\u4F53\u4FEE\u6539\u8BF4\u660E\u3002</p>
+        <p>\u5171 ${cards.length} \u6761\u5B57\u5361${multi ? `\uFF0C\u5DF2\u81EA\u52A8\u5206\u6210 ${progress.total} \u6279\u4F9D\u6B21\u5904\u7406\u3002` : "\uFF0C\u6B63\u5728\u9010\u6761\u751F\u6210\u65B0\u6B63\u6587\u4E0E\u4FEE\u6539\u8BF4\u660E\u3002"}</p>
+        ${multi ? `<div class="v2-batch-progress">
+          <div class="v2-batch-progress-head"><b id="batchProgText">\u7B2C ${progress.cur} / ${progress.total} \u6279</b><span id="batchProgSub">\u5DF2\u5B8C\u6210 ${progress.doneCount} / ${progress.totalCount} \u6761</span></div>
+          <div class="v2-batch-progress-track"><i id="batchProgBar" style="width:${progress.totalCount ? progress.doneCount / progress.totalCount * 100 : 0}%"></i></div>
+        </div>` : ""}
         <div class="v2-batch-processing-list">
           <div class="done"><i></i>\u8BFB\u53D6\u7EC4\u5185 ${cards.length} \u6761\u5B57\u5361</div>
-          <div class="done"><i></i>\u5E94\u7528\u5904\u7406\u63D0\u793A\u8BCD\u4E0E\u5B57\u6570\u7EA6\u675F</div>
+          <div class="done"><i></i>${multi ? `\u6309\u6BCF\u6279 ${BATCH_SIZE} \u6761\u81EA\u52A8\u5207\u5206` : "\u5E94\u7528\u5904\u7406\u63D0\u793A\u8BCD\u4E0E\u5B57\u6570\u7EA6\u675F"}</div>
           <div class="active"><i></i>\u751F\u6210\u65B0\u6B63\u6587\u4E0E\u4FEE\u6539\u8BF4\u660E</div>
           <div><i></i>\u6C47\u603B\u524D\u540E\u5BF9\u6BD4\u7ED3\u679C</div>
         </div>
-        <div class="v2-batch-processing-foot">\u5904\u7406\u5B8C\u6210\u524D\uFF0C\u4E3B\u5B57\u5361\u4FDD\u6301\u539F\u6837</div>
+        <div class="v2-batch-processing-foot">\u5904\u7406\u5B8C\u6210\u524D\uFF0C\u4E3B\u5B57\u5361\u4FDD\u6301\u539F\u6837${multi ? "\uFF1B\u8BF7\u52FF\u79BB\u5F00\u6B64\u9875\u9762" : ""}</div>
       </div>`;
         return;
       }
@@ -8441,6 +8531,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     }
     draw();
     return () => {
+      alive = false;
     };
   }
 

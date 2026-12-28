@@ -3415,8 +3415,13 @@ ${userText || ""}`;
     const roleIds = new Set(db.data.roles.map((r) => r.id));
     const t = now();
     roleIds.forEach((roleId) => {
-      const pending = enabled && db.data.jobs.some((j) => j.type === "chat_reply" && j.roleId === roleId && j.status === "pending" && t - Number(j.createdAt || t) < 12e4);
-      const on = enabled && (pending || processingRoles.has(roleId));
+      const imminent = enabled && db.data.jobs.some((j) => {
+        if (j.type !== "chat_reply" || j.roleId !== roleId || j.status !== "pending") return false;
+        if (t - Number(j.createdAt || t) >= 12e4) return false;
+        const due = Number(j.dueAt || 0);
+        return due - t <= 3e3;
+      });
+      const on = imminent || (enabled && processingRoles.has(roleId));
       if (typingState[roleId] !== on) {
         typingState[roleId] = on;
         bus.emit("typing", { roleId, on });

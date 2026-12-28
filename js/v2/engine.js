@@ -19,6 +19,9 @@ const activeJobs = new Set();
 // 连续发送的消息判定为一组：同一角色 10 秒内的消息共用一条回复任务
 // 窗口必须小于「等待速度」下限，否则任务早就执行完了，补发的消息只能另起一组
 const GROUP_WINDOW_MS = 10000;
+// 「正在输入」只在回复真正临近时才亮：距离 task 到期不足 3 秒（或已在生成中）才显示，
+// 之前一有排队任务就点亮，等待区间拉到 15–20 秒后会出现「一直正在输入却不回」的假动作
+const TYPING_LEAD_MS = 3000;
 const meMsgGroup = new Map();
 
 export const CHAT_FAILURE_REASONS = {
@@ -995,10 +998,15 @@ function updateTyping() {
   const roleIds = new Set(db.data.roles.map(r => r.id));
   const t = now();
   roleIds.forEach(roleId => {
-    // 只要有排队的回复就显示「正在输入」，2 分钟还没动静才算卡住、自动熄灭。
-    // （之前一直挂着的根因是等待区间被放大成 1 小时，不是这里的条件问题）
-    const pending = enabled && db.data.jobs.some(j => j.type === 'chat_reply' && j.roleId === roleId && j.status === 'pending' && t - Number(j.createdAt || t) < 120000);
-    const on = enabled && (pending || processingRoles.has(roleId));
+    // 有排队中的回复时，只在到期前 3 秒内才亮「正在输入」；
+    // 2 分钟还没动静的任务视为卡住，不再点亮（避免红灯常亮）
+    const imminent = enabled && db.data.jobs.some(j => {
+      if (j.type !== 'chat_reply' || j.roleId !== roleId || j.status !== 'pending') return false;
+      if (t - Number(j.createdAt || t) >= 120000) return false;
+      const due = Number(j.dueAt || 0);
+      return due - t <= TYPING_LEAD_MS;
+    });
+    const on = imminent || (enabled && processingRoles.has(roleId));
     if (typingState[roleId] !== on) {
       typingState[roleId] = on;
       bus.emit('typing', { roleId, on });

@@ -16,6 +16,10 @@ let tickingSince = 0;
 let timer = null;
 let lastBoardEnsure = 0;
 const activeJobs = new Set();
+// 连续发送的消息判定为一组：同一角色 10 秒内的消息共用一条回复任务
+// 窗口必须小于「等待速度」下限，否则任务早就执行完了，补发的消息只能另起一组
+const GROUP_WINDOW_MS = 10000;
+const meMsgGroup = new Map();
 
 export const CHAT_FAILURE_REASONS = {
   NO_KEY: '未配置聊天 API 密钥',
@@ -173,6 +177,35 @@ function scheduleReplyForMessage(msg) {
   const aiMode = !!db.data.ai.chat.enabled;
   let useAi = false;
 
+  // 50 秒内连续发送视为同一组：只排一条回复，并以组内最后一条重新计时
+  const at = now();
+  const group = meMsgGroup.get(roleId) || {};
+  const inGroup = Number(group.lastAt) > 0 && at - Number(group.lastAt) <= GROUP_WINDOW_MS;
+  group.lastAt = at;
+
+  if (inGroup) {
+    const pending = db.data.jobs.find(j => j.type === 'chat_reply' && j.roleId === roleId && j.status === 'pending' && !j.payload?.proactive);
+    if (pending) {
+      meMsgGroup.set(roleId, group);
+      const waitSeconds = clamp(rand(Number(st.waitMin) || 15, Number(st.waitMax) || 20), 15, 600);
+      pending.payload = {
+        ...pending.payload,
+        messageId: msg.id,
+        quoteId: msg.quoteId || pending.payload.quoteId || null,
+        waitSeconds,
+        groupCount: Number(pending.payload.groupCount || 1) + 1,
+      };
+      pending.dueAt = at + waitSeconds * 1000;
+      // 让「正在输入」跟随最新一条，不被 2 分钟窗口提前掐断
+      pending.createdAt = at;
+      save();
+      updateTyping();
+      return;
+    }
+    // 这一组已经决定不回，就保持安静，不再对后续消息重新掷骰子
+    if (group.noReply) { meMsgGroup.set(roleId, group); return; }
+  }
+
   if (aiMode) {
     const ready = chatConfigReady();
     if (ready.ok) useAi = true;
@@ -183,16 +216,22 @@ function scheduleReplyForMessage(msg) {
     emitMsg(ev); save();
     return;
   }
-  if (st.readNoReply && msg.kind !== 'action' && Math.random() < 0.2) return;
+  if (st.readNoReply && msg.kind !== 'action' && Math.random() < 0.2) {
+    group.noReply = true;
+    meMsgGroup.set(roleId, group);
+    return;
+  }
+  group.noReply = false;
+  meMsgGroup.set(roleId, group);
   const replyCount = resolveReplyCount(st.replyCount);
-  const waitSeconds = clamp(rand(Number(st.waitMin) || 3, Number(st.waitMax) || 7), 1, 600);
+  const waitSeconds = clamp(rand(Number(st.waitMin) || 15, Number(st.waitMax) || 20), 15, 600);
   const job = {
     id: uid('job'), type: 'chat_reply', roleId, dueAt: now() + waitSeconds * 1000,
     status: 'pending', createdAt: now(),
     payload: {
       messageId: msg.id, mode: useAi ? 'ai' : 'cards', replyCount,
       cardMin: clamp(Number(st.cardMin) || 1, 1, 6), cardMax: clamp(Number(st.cardMax) || 2, 1, 6),
-      waitSeconds, quoteId: msg.quoteId || null,
+      waitSeconds, quoteId: msg.quoteId || null, groupCount: 1,
     },
   };
   db.data.jobs.push(job);
@@ -201,10 +240,24 @@ function scheduleReplyForMessage(msg) {
 }
 
 function createChatFailure(roleId, msg, reason, detail = '', model = '', payload = {}) {
-  const failure = addFailure({
-    roleId, model, stage: '聊天输出', reason, detail,
-    messageId: msg?.id || null, originalText: msg?.text || '', payload, status: 'failed',
-  });
+  // 重试再次失败时复用原记录：否则旧记录会永久停在 retrying，被一直算作「未解决」
+  const prevId = payload && payload.retryOf ? payload.retryOf : '';
+  const prev = prevId ? db.data.ai.failures.find(f => f.id === prevId) : null;
+  let failure = null;
+  if (prev && prev.status !== 'resolved') {
+    failure = updateFailure(prevId, {
+      status: 'failed', reason, detail, model: model || prev.model || '',
+      messageId: msg?.id || prev.messageId || null,
+      originalText: msg?.text || prev.originalText || '',
+      retries: (Number(prev.retries) || 0) + 1, lastRetryAt: now(),
+    });
+  }
+  if (!failure) {
+    failure = addFailure({
+      roleId, model, stage: '聊天输出', reason, detail,
+      messageId: msg?.id || null, originalText: msg?.text || '', payload, status: 'failed',
+    });
+  }
   const ev = addSystemEvent(roleId, 'send_failed', { reason: `发送失败 · ${reason}`, failureId: failure.id });
   emitMsg(ev);
   bus.emit('ai:failure', failure);
@@ -275,20 +328,164 @@ function extractReplies(content, count) {
   return list.slice(0, count);
 }
 
-async function extractMemories(roleId, userText, replyText) {
+// —— 记忆提取：攒够轮次再总结，避免「每轮都产出一条习惯观察」 ——
+// 计数看任务（卡片/AI 都算一轮），输入看消息（只捞用户说的话），两者解耦。
+export function memCfg() {
+  const c = db.data.settings.chat.memCfg || {};
+  return {
+    on: c.on !== false,
+    everyN: clamp(Number(c.everyN) || 10, 1, 200),
+    minGapMin: clamp(Number(c.minGapMin) || 5, 0, 1440),
+    minChars: clamp(Number(c.minChars) || 8, 0, 500),
+    maxMsgs: clamp(Number(c.maxMsgs) || 40, 1, 500),
+    maxChars: clamp(Number(c.maxChars) || 2000, 100, 20000),
+    maxItems: clamp(Number(c.maxItems) || 1, 1, 5),
+    staleMs: clamp(Number(c.staleHours) || 24, 1, 720) * 3600 * 1000,
+  };
+}
+
+function memCursor(roleId) {
+  db.data.ai.memCursor = db.data.ai.memCursor || {};
+  const c = db.data.ai.memCursor[roleId];
+  if (!c || typeof c !== 'object') db.data.ai.memCursor[roleId] = { turns: 0, since: 0, lastAt: 0, lastMsgId: '' };
+  return db.data.ai.memCursor[roleId];
+}
+
+export function memoryRounds(roleId) {
+  const c = memCursor(roleId);
+  return { turns: Number(c.turns) || 0, since: Number(c.since) || 0, lastAt: Number(c.lastAt) || 0 };
+}
+
+// 一轮结束：计数 +1；够数（或攒太久）就触发一次总结
+function countMemoryRound(job) {
+  if (!job || job.status !== 'done') return;
+  if (job.payload?.proactive) return;
+  const cfg = memCfg();
+  if (!cfg.on) return;
+  const mid = String(job.payload?.messageId || '');
+  if (!mid) return;
+  const src = getMessage(mid);
+  if (!src || src.kind !== 'text') return;
+  // 太短的消息（嗯、哈哈、好）不进轮次，否则「习惯」会被琐碎对话稀释
+  if (String(src.text || '').trim().length < cfg.minChars) return;
+  const cursor = memCursor(job.roleId);
+  if (cursor.lastMsgId === mid) return;  // 重试任务复用同一条消息，不重复计数
+  cursor.lastMsgId = mid;
+  const wasEmpty = !(Number(cursor.turns) > 0);
+  cursor.turns = (Number(cursor.turns) || 0) + 1;
+  // 批次起点要取「这条消息的发送时间」，不能取当前时间：
+  // 任务是在消息发出几秒后才完成的，用 now() 会把本批第一条永远挡在窗口外
+  if (wasEmpty || !cursor.since) cursor.since = Number(src.at || 0) || now();
+  save();
+  maybeExtractMemories(job.roleId);
+}
+
+function memoryInputText(roleId, sinceTs) {
+  const cfg = memCfg();
+  const list = db.data.messages
+    .filter(m => m.roleId === roleId && m.from === 'me' && m.kind === 'text'
+      && String(m.text || '').trim() && Number(m.at || 0) >= Number(sinceTs || 0))
+    .sort((a, b) => a.at - b.at)
+    .slice(-cfg.maxMsgs);
+  const lines = [];
+  let total = 0;
+  // 从最新往回取，超出预算就丢掉最早的
+  for (let i = list.length - 1; i >= 0; i--) {
+    const t = String(list[i].text || '').trim();
+    if (total + t.length > cfg.maxChars) break;
+    lines.unshift(t);
+    total += t.length;
+  }
+  return lines.join('\n');
+}
+
+function memBigrams(s) {
+  const chars = String(s || '').replace(/[\s\p{P}]/gu, '').toLowerCase();
+  const set = new Set();
+  if (chars.length === 1) set.add(chars);
+  for (let i = 0; i < chars.length - 1; i++) set.add(chars.slice(i, i + 2));
+  return set;
+}
+
+// 语义近似就算重复：同一层意思反复记，是「记忆一大堆」的主要来源
+function isSameMemory(a, b) {
+  const na = String(a || '').replace(/[\s\p{P}]/gu, '').toLowerCase();
+  const nb = String(b || '').replace(/[\s\p{P}]/gu, '').toLowerCase();
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (na.includes(nb) || nb.includes(na)) return Math.min(na.length, nb.length) >= 4;
+  // 太短的句子（「喜欢猫」这类）用二元组算不可靠，只认完全一致或包含关系
+  if (Math.min(na.length, nb.length) < 6) return false;
+  const A = memBigrams(na), B = memBigrams(nb);
+  if (!A.size || !B.size) return false;
+  let hit = 0;
+  A.forEach(x => { if (B.has(x)) hit++; });
+  return hit / (A.size + B.size - hit) >= 0.5;
+}
+
+function maybeExtractMemories(roleId) {
+  const cfg = memCfg();
+  if (!cfg.on) return;
+  const cursor = memCursor(roleId);
+  const turns = Number(cursor.turns) || 0;
+  if (!turns) return;
+  const t = now();
+  const gapOk = !cfg.minGapMin || !cursor.lastAt || (t - Number(cursor.lastAt) >= cfg.minGapMin * 60000);
+  const stale = !!cursor.since && (t - Number(cursor.since) >= cfg.staleMs);
+  if (turns < cfg.everyN && !stale) return;   // 没攒够，继续等
+  if (!gapOk) return;                          // 距上次总结太近，下一轮再看
+  const text = memoryInputText(roleId, cursor.since || 0);
+  const ok = text.trim().length >= cfg.minChars;
+  cursor.turns = 0; cursor.since = 0; cursor.lastMsgId = '';
+  // 只有真的发起总结才进入冷却；捞不到内容时不能顺手把 lastAt 写掉，否则白卡 5 分钟
+  if (ok) cursor.lastAt = t;
+  save();
+  if (!ok) return;
+  void extractMemories(roleId, text);
+}
+
+async function extractMemories(roleId, userText) {
   try {
     const ready = chatConfigReady();
     if (!ready.ok) return;
-    const sys = `你负责从一段聊天中提取关于用户的长期记忆。只返回 JSON：{"memories":[{"type":"偏好|习惯|关系|重要事项","text":"不超过50字"}]}。不要编造，不要提取一次性事件，不要重复已有记忆。`;
-    const user = `已有记忆：\n${memoriesFor(roleId).map(m => m.text).join('\n') || '无'}\n\n用户说：${userText || ''}\n对方回复：${replyText || ''}`;
+    const cfg = memCfg();
+    const system = [
+      '你负责从用户近期说过的话里，挑出值得长期记住的信息。严格按 JSON 返回：{"memories":[{"type":"偏好|习惯|关系|重要事项","text":"不超过50字"}]}。',
+      '规则：',
+      '1. 多数情况下没有值得记的内容，这时必须返回 {"memories":[]}。空数组是常态，绝对不要为了完成任务而编造。',
+      '2. 只从「用户说过的话」里提取。不要推测，不要从话题、情绪、提问里反推偏好。',
+      '3. 必须有明确自述的证据，例如"我一般…""我习惯…""我不喜欢…""我叫…""我对…过敏"。只是提到某件事、感叹、反问、玩笑，都不算。',
+      '4. 只记长期有效、以后还用得上的信息。今天吃了什么、此刻在做什么、临时情绪、一次性事件，一律不提取。',
+      '5. 类型「习惯」必须带频率或时间线索（每天/总是/通常/每次/周末…），否则不许用这个类型。',
+      '6. 只写用户能确认的事实句。禁止「倾向于」「似乎」「可能」「看起来」这类观察式措辞。',
+      '7. 不要重复已有记忆；与已有记忆语义相同的一律不返回。',
+      '8. 一次最多返回 1 条。不确定就不要返回。',
+      '反例（这些都不应提取）：',
+      '- "今天好累啊" → 不提取',
+      '- "你觉得呢" → 不提取',
+      '- "刚吃完火锅" → 不提取（一次性事件）',
+      '- "这个电影挺好看" → 不提取（对话题的评价，不是对用户的长期描述）',
+      '- "我一般晚上十一点后才回消息" → 可以提取（明确自述 + 长期有效）',
+    ].join('\n');
+    const existing = memoriesFor(roleId);
+    const user = `已有记忆：\n${existing.map(m => `- ${m.type || ''}：${m.text}`).join('\n') || '无'}\n\n用户近期说过的话：\n${userText || ''}`;
     const res = await chatCompletion({
       baseUrl: ready.baseUrl, apiKey: ready.apiKey, model: ready.model, temperature: 0.25,
-      messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], timeoutMs: 60000,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }], timeoutMs: 60000,
     });
     let parsed;
     try { parsed = parseJsonLoose(res.content); } catch { return; }
     const list = Array.isArray(parsed) ? parsed : (parsed?.memories || []);
-    list.slice(0, 3).forEach(m => { if (m?.text) addMemory(roleId, m.type || '偏好', m.text); });
+    const pools = existing.slice();
+    let kept = 0;
+    for (const m of list.slice(0, 5)) {
+      const t = String(m?.text || '').trim();
+      if (!t) continue;
+      if (pools.some(e => isSameMemory(e.text, t))) continue;   // 语义重复直接丢弃，不再堆同类观察
+      const item = addMemory(roleId, m.type || '偏好', t);
+      if (item) pools.push(item);
+      if (++kept >= cfg.maxItems) break;
+    }
     if (res.usage.input || res.usage.output) recordUsage({ roleId, model: ready.model, input: res.usage.input, output: res.usage.output, turns: 0, kind: 'memory' });
   } catch (e) { }
 }
@@ -414,7 +611,7 @@ async function processChatJob(job) {
       recordUsage({ roleId, model: ready.model, input: res.usage.input, output: res.usage.output, turns: 1, kind: 'chat' });
     }
     if (job.payload.retryOf) updateFailure(job.payload.retryOf, { status: 'resolved', resolvedAt: now() });
-    if (msg) void extractMemories(roleId, msg.text || '', replies.join('\n'));
+    // 记忆提取不再在这里做：改为按「轮次」攒够后统一总结（见 countMemoryRound）
     job.status = 'done'; job.doneAt = now(); save();
   } catch (e) {
     // 已被硬超时收尾的那次执行，不许再补一条失败提示
@@ -452,7 +649,11 @@ async function processChatJobSafe(job) {
   const work = processChatJob(job).then(() => 'ok').catch(e => { console.warn('processChatJob', e); return 'ok'; });
   const result = await Promise.race([work, timeout]);
   clearTimeout(timerId);
-  if (result !== 'timeout') return;
+  if (result !== 'timeout') {
+    // 轮次在这里统一计数：卡片/AI 两种模式都算一轮，开关智能体不清零
+    try { countMemoryRound(job); } catch (e) { console.warn('countMemoryRound', e); }
+    return;
+  }
   console.warn('回复任务超过硬超时，强制收尾', job.id);
   // 换掉 runId，晚到的旧执行既不会写消息，也不会再补一条失败提示
   job.runId = 'aborted:' + now();

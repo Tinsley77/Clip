@@ -81,7 +81,7 @@ export default function ChatSettings(root, ctx) {
         <div class="v2-choice-row"><div><b>消息回复数量</b></div></div>
         <div class="v2-choice-row" style="margin-top:10px">${REPLY_OPTIONS.map(([v, n]) => `<button class="${String(st.replyCount) === v ? 'on' : ''}" data-reply="${v}">${n}</button>`).join('')}</div>
         ${aiOn ? '' : dualRange({ key: 'chatCard', min: 1, max: 6, value: [st.cardMin, st.cardMax], unit: '条', title: '单条字卡拼接数量', sub: '' })}
-        ${dualRange({ key: 'chatWait', min: 1, max: 600, value: [st.waitMin, st.waitMax], unit: '秒', title: '等待速度区间', sub: '', fmt: 'wait' })}
+        ${dualRange({ key: 'chatWait', min: 15, max: 600, value: [st.waitMin, st.waitMax], unit: '秒', title: '等待速度区间', sub: '', fmt: 'wait' })}
       </div>
       <div class="v2-section-label">主动回复 <span>仅当前对话</span></div>
       <div class="v2-set-card">

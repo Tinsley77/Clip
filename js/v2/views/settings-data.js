@@ -15,7 +15,7 @@ export default function DataSettings(root) {
       <div class="v2-data-hero">
         <small>YOUR DATA</small>
         <h2>本地数据与备份</h2>
-        <p>导入、导出和备份的对象都是你的聊天与用户内容。本地数据保存在浏览器 IndexedDB 中，适合存放较大的图片与备份。</p>
+        <p>导入、导出和备份的对象是你的聊天与用户内容，包含聊天、信封、留言、收藏，以及角色与字卡、对方状态、AI 配置与记忆、主动回复计划、通话布局和各类设置。本地数据保存在浏览器 IndexedDB 中；AI 密钥和 WebDAV 密码不会写入备份。</p>
         <div class="v2-data-stats"><div><b>${esc(fmtBytes(storageUsed()))}</b><span>当前本地数据</span></div><div><b>${esc(lastBackupLabel())}</b><span>最近成功备份</span></div></div>
       </div>
       <div class="v2-section-label">本地导入导出</div>
@@ -150,7 +150,7 @@ export function DataImportView(root) {
       const ok = await confirmDialog({
         title: '导入这份备份？',
         iconHtml: icon('upload'),
-        bodyHtml: `<p>备份包中的聊天消息、信封、留言、收藏和资料设置将写入当前本地数据。</p>
+        bodyHtml: `<p>备份包中的聊天消息、信封、留言、收藏和资料设置将写入当前本地数据。资料与设置包含角色、字卡库、AI、对方状态、主动回复、通话布局等；AI 密钥和 WebDAV 密码不在备份中。</p>
           <div class="v2-import-warning"><b>建议先导出当前数据</b><p>导入会改变现有本地内容。继续前，请确认文件来源可信，并已经备份需要保留的数据。</p></div>
           <div class="v2-import-meta"><span>文件大小 <b>${esc(fmtBytes(size || 0))}</b></span><span>${identified} 类用户数据</span></div>`,
         ok: '确认导入', cancel: '取消',
@@ -205,7 +205,7 @@ export function DataExportView(root) {
           </button>`;
         }).join('')}</div>
         <div class="v2-export-bundle">${icon('fileText')}<div><b>夹子本地备份包</b><p>包含上述 ${scopes.length} 类数据，生成后可自行保存或转移。</p></div></div>
-        <div class="v2-export-footnote">生成文件后由你自行保存</div>
+        <div class="v2-export-footnote">生成文件后由你自行保存。资料、字卡与设置包含角色、字卡库、AI 配置与记忆、对方状态、主动回复计划、通话布局等；AI 密钥和 WebDAV 密码不进入备份。</div>
         <button class="btn green block v2-persona-save" id="doExport">生成本地备份包</button>
       </div>
     </div>`;

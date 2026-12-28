@@ -177,7 +177,7 @@ export const SCOPES = [
   ['letter', '信封'],
   ['board', '留言'],
   ['collection', '收藏'],
-  ['meta', '资料与设置'],
+  ['meta', '资料、字卡与设置'],
 ];
 
 const listeners = new Set();
@@ -557,7 +557,7 @@ function seedData() {
       chat: {
         quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true,
         proactive: false, proactiveInterval: 300, proactivePlans: [],
-        replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: 's',
+        replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 15, waitMax: 20, waitUnit: 's',
       },
       board: { dailyTime: '21:30', cardMin: 1, cardMax: 3, proactiveExtra: false, plans: [] },
       letter: { cardMin: 2, cardMax: 4, waitMin: 4, waitMax: 12, proactive: false, interval: 3 },
@@ -723,11 +723,23 @@ function normalizeLoaded(d) {
   d.settings = d.settings || {};
   const legacyChat = d.settings.chat && typeof d.settings.chat === 'object' ? d.settings.chat : {};
   const needWaitScale = legacyChat.waitUnit !== 's';
-  d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true, proactive: false, proactiveInterval: 300, proactivePlans: [], replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: 's' }, ...legacyChat };
+  d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true, proactive: false, proactiveInterval: 300, proactivePlans: [], replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 15, waitMax: 20, waitUnit: 's' }, ...legacyChat };
   d.settings.chat.emojiMixEnabled = d.settings.chat.emojiMixEnabled !== false;
   d.settings.chat.proactive = d.settings.chat.proactive === true;
   d.settings.chat.proactiveInterval = clamp(Number(d.settings.chat.proactiveInterval) || 300, 1, 7200);
   d.settings.chat.proactivePlans = normalizeChatProactivePlans(d.settings.chat.proactivePlans);
+  // 记忆提取节奏：攒够 everyN 轮才总结一次，避免每轮都产出一条「习惯观察」
+  const memDefaults = { on: true, everyN: 10, minGapMin: 5, minChars: 8, maxMsgs: 40, maxChars: 2000, maxItems: 1, staleHours: 24 };
+  const memCfg = { ...memDefaults, ...((d.settings.chat.memCfg && typeof d.settings.chat.memCfg === 'object') ? d.settings.chat.memCfg : {}) };
+  memCfg.on = memCfg.on !== false;
+  memCfg.everyN = clamp(Number(memCfg.everyN) || 10, 1, 200);
+  memCfg.minGapMin = clamp(Number(memCfg.minGapMin) || 5, 0, 1440);
+  memCfg.minChars = clamp(Number(memCfg.minChars) || 8, 0, 500);
+  memCfg.maxMsgs = clamp(Number(memCfg.maxMsgs) || 40, 1, 500);
+  memCfg.maxChars = clamp(Number(memCfg.maxChars) || 2000, 100, 20000);
+  memCfg.maxItems = clamp(Number(memCfg.maxItems) || 1, 1, 5);
+  memCfg.staleHours = clamp(Number(memCfg.staleHours) || 24, 1, 720);
+  d.settings.chat.memCfg = memCfg;
   if (needWaitScale) {
     // 老数据里等待区间以「分钟」存储，统一换算成「秒」，最小支持 1 秒。
     // 但必须确认值确实像「分钟」：早期版本已经把秒写进去了却没写 waitUnit，
@@ -765,6 +777,22 @@ function normalizeLoaded(d) {
     d.settings.chat.waitGuard = true;
   }
   d.settings.chat.waitUnit = 's';
+  // 等待速度下限提到 15 秒：单条消息至少等 15 秒才回，配合 10 秒分组窗口，补发才有机会并进同一组
+  if (!d.settings.chat.waitFastGuard) {
+    const lo0 = Number(d.settings.chat.waitMin);
+    const hi0 = Number(d.settings.chat.waitMax);
+    if (lo0 === 3 && hi0 === 7) {
+      // 还是旧默认值，一次性换成新默认
+      d.settings.chat.waitMin = 15;
+      d.settings.chat.waitMax = 20;
+    } else {
+      const lo = clamp(isFinite(lo0) && lo0 > 0 ? lo0 : 15, 15, 600);
+      const hi = clamp(isFinite(hi0) && hi0 > 0 ? hi0 : Math.max(lo + 5, 20), 15, 600);
+      d.settings.chat.waitMin = lo;
+      d.settings.chat.waitMax = Math.max(hi, lo);
+    }
+    d.settings.chat.waitFastGuard = true;
+  }
   d.settings.board = { ...{ dailyTime: '21:30', cardMin: 1, cardMax: 3, proactiveExtra: false, plans: [] }, ...(d.settings.board || {}) };
   d.settings.letter = { ...{ cardMin: 2, cardMax: 4, waitMin: 4, waitMax: 12, proactive: false, interval: 3 }, ...(d.settings.letter || {}) };
   d.settings.data = d.settings.data || { webdav: { url: '', user: '', path: '/Clip/' }, scopes: SCOPES.map(s => s[0]), reminder: { on: true, freq: 'weekly', day: 0, time: '20:00', lastAt: 0 }, backupRecords: [] };
@@ -775,6 +803,8 @@ function normalizeLoaded(d) {
   mergeModelPool(d);
   d.ai.roles = d.ai.roles || {};
   d.ai.memories = Array.isArray(d.ai.memories) ? d.ai.memories : [];
+  // 记忆提取的轮次游标：按角色记录已攒轮数，开关智能体不会清它
+  d.ai.memCursor = (d.ai.memCursor && typeof d.ai.memCursor === 'object' && !Array.isArray(d.ai.memCursor)) ? d.ai.memCursor : {};
   d.ai.tokenUsage = Array.isArray(d.ai.tokenUsage) ? d.ai.tokenUsage : [];
   d.ai.failures = Array.isArray(d.ai.failures) ? d.ai.failures : [];
   d.ai.autoHistory = Array.isArray(d.ai.autoHistory) ? d.ai.autoHistory : [];
@@ -1163,8 +1193,54 @@ export function setBoardDraft(roleId, draft) {
   save();
 }
 
+const CALL_LAYOUT_KEYS = { float: 'clip.call.float.v1', pill: 'clip.call.pill.v1' };
+function readCallLayout() {
+  const out = {};
+  try {
+    for (const [field, key] of Object.entries(CALL_LAYOUT_KEYS)) {
+      const value = JSON.parse(localStorage.getItem(key) || 'null');
+      if (value && typeof value === 'object' && !Array.isArray(value)) out[field] = value;
+    }
+  } catch {}
+  return out;
+}
+function applyCallLayout(layout) {
+  if (!layout || typeof layout !== 'object' || Array.isArray(layout)) return;
+  try {
+    for (const [field, key] of Object.entries(CALL_LAYOUT_KEYS)) {
+      const value = layout[field];
+      if (value && typeof value === 'object' && !Array.isArray(value)) localStorage.setItem(key, JSON.stringify(value));
+    }
+  } catch {}
+}
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+function mergeDeep(base, patch) {
+  if (!isPlainObject(patch)) return patch;
+  const out = isPlainObject(base) ? { ...base } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    out[key] = isPlainObject(value) ? mergeDeep(out[key], value) : value;
+  }
+  return out;
+}
+function mergeById(base, patch) {
+  const out = Array.isArray(base) ? base.slice() : [];
+  const seen = new Set(out.map(x => x && x.id).filter(Boolean));
+  (Array.isArray(patch) ? patch : []).forEach(x => {
+    if (!x || !x.id) { out.push(x); return; }
+    if (!seen.has(x.id)) { seen.add(x.id); out.push(x); }
+  });
+  return out;
+}
 export function snapshot() {
   const copy = JSON.parse(JSON.stringify(db.data));
+  const callLayout = readCallLayout();
+  if (Object.keys(callLayout).length) {
+    copy.ui = copy.ui || {};
+    copy.ui.callLayout = callLayout;
+  }
   return { app: '夹子', version: '2.0', schema: 20, exportedAt: new Date().toISOString(), data: copy };
 }
 export function exportData(scopes = SCOPES.map(s => s[0])) {
@@ -1177,6 +1253,11 @@ export function exportData(scopes = SCOPES.map(s => s[0])) {
   if (set.has('meta')) {
     const meta = JSON.parse(JSON.stringify(db.data));
     delete meta.messages; delete meta.letters; delete meta.board; delete meta.collections;
+    const callLayout = readCallLayout();
+    if (Object.keys(callLayout).length) {
+      meta.ui = meta.ui || {};
+      meta.ui.callLayout = callLayout;
+    }
     data.meta = meta;
   }
   return { app: '夹子', version: '2.0', schema: 20, exportedAt: new Date().toISOString(), scopes: [...set], data };
@@ -1184,6 +1265,7 @@ export function exportData(scopes = SCOPES.map(s => s[0])) {
 export function importData(obj, mode = 'merge') {
   const src = obj && obj.data ? obj.data : obj;
   if (!src || typeof src !== 'object') throw new Error('文件格式不正确');
+  const callLayout = obj?.data?.meta?.ui?.callLayout || obj?.data?.ui?.callLayout || obj?.meta?.ui?.callLayout || obj?.ui?.callLayout || src?.meta?.ui?.callLayout || src?.ui?.callLayout;
   let incoming;
   if (typeof src.version === 'number' && src.version < 20) {
     incoming = migrateV11(src).data;
@@ -1202,6 +1284,7 @@ export function importData(obj, mode = 'merge') {
     if (incoming.messages) { const seen = new Set(cur.messages.map(x => x.id)); incoming.messages.forEach(x => { if (!seen.has(x.id)) cur.messages.push(x); }); }
     if (incoming.letters) { const seen = new Set(cur.letters.map(x => x.id)); incoming.letters.forEach(x => { if (!seen.has(x.id)) cur.letters.push(x); }); }
     if (incoming.board?.entries) { const seen = new Set(cur.board.entries.map(x => x.id)); incoming.board.entries.forEach(x => { if (!seen.has(x.id)) cur.board.entries.push(x); }); }
+    if (incoming.board?.meta) cur.board.meta = mergeDeep(cur.board.meta || {}, incoming.board.meta);
     if (incoming.collections) { const seen = new Set(cur.collections.map(x => x.id)); incoming.collections.forEach(x => { if (!seen.has(x.id)) cur.collections.push(x); }); }
     const m = incoming.meta || incoming;
     ['roles', 'wordCards', 'cardGroups', 'wordBank', 'collections', 'messages', 'letters'].forEach(k => {
@@ -1211,21 +1294,41 @@ export function importData(obj, mode = 'merge') {
         m[k].forEach(x => { if (!seen.has(x.id)) target.push(x); });
       }
     });
-    if (m.profile) cur.profile = { ...cur.profile, ...m.profile };
-    if (m.settings) cur.settings = { ...cur.settings, ...m.settings };
-    if (m.ai) cur.ai = { ...cur.ai, ...m.ai };
-    if (m.ui) cur.ui = { ...cur.ui, ...m.ui };
+    if (m.profile) cur.profile = mergeDeep(cur.profile, m.profile);
+    if (m.settings) cur.settings = mergeDeep(cur.settings, m.settings);
+    if (m.ai) {
+      const incomingAi = { ...m.ai };
+      ['memories', 'failures', 'autoHistory', 'tokenUsage'].forEach(key => {
+        if (Array.isArray(incomingAi[key])) {
+          cur.ai[key] = mergeById(cur.ai[key], incomingAi[key]);
+          delete incomingAi[key];
+        }
+      });
+      cur.ai = mergeDeep(cur.ai, incomingAi);
+    }
+    if (m.ui) {
+      const incomingUi = { ...m.ui };
+      ['recentCards', 'recentMemories'].forEach(key => {
+        if (Array.isArray(incomingUi[key])) {
+          cur.ui[key] = Array.from(new Set([...(cur.ui[key] || []), ...incomingUi[key]]));
+          delete incomingUi[key];
+        }
+      });
+      cur.ui = mergeDeep(cur.ui, incomingUi);
+    }
     const importedActive = incoming.activeRoleId || (incoming.meta && incoming.meta.activeRoleId);
     if (importedActive && cur.roles.some(r => r.id === importedActive)) cur.activeRoleId = importedActive;
   }
   db.data = normalizeLoaded(db.data);
   syncActiveModelKey('chat');
   syncActiveModelKey('tools');
+  applyCallLayout(callLayout);
   save(true);
 }
 export async function clearAllData() {
   db.data = seedData();
   localStorage.removeItem(SECRET_KEY);
+  Object.values(CALL_LAYOUT_KEYS).forEach(key => localStorage.removeItem(key));
   pendingSave = pendingSave.then(async () => {
     try { await idbClear(); } catch {}
     mediaById.clear();

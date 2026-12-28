@@ -669,7 +669,7 @@
     ["letter", "\u4FE1\u5C01"],
     ["board", "\u7559\u8A00"],
     ["collection", "\u6536\u85CF"],
-    ["meta", "\u8D44\u6599\u4E0E\u8BBE\u7F6E"]
+    ["meta", "\u8D44\u6599\u3001\u5B57\u5361\u4E0E\u8BBE\u7F6E"]
   ];
   function emptySecrets() {
     return {
@@ -1069,8 +1069,8 @@
           replyCount: "random",
           cardMin: 1,
           cardMax: 2,
-          waitMin: 3,
-          waitMax: 7,
+          waitMin: 15,
+          waitMax: 20,
           waitUnit: "s"
         },
         board: { dailyTime: "21:30", cardMin: 1, cardMax: 3, proactiveExtra: false, plans: [] },
@@ -1324,11 +1324,22 @@
     d.settings = d.settings || {};
     const legacyChat = d.settings.chat && typeof d.settings.chat === "object" ? d.settings.chat : {};
     const needWaitScale = legacyChat.waitUnit !== "s";
-    d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: "text", readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true, proactive: false, proactiveInterval: 300, proactivePlans: [], replyCount: "random", cardMin: 1, cardMax: 2, waitMin: 3, waitMax: 7, waitUnit: "s" }, ...legacyChat };
+    d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: "text", readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true, proactive: false, proactiveInterval: 300, proactivePlans: [], replyCount: "random", cardMin: 1, cardMax: 2, waitMin: 15, waitMax: 20, waitUnit: "s" }, ...legacyChat };
     d.settings.chat.emojiMixEnabled = d.settings.chat.emojiMixEnabled !== false;
     d.settings.chat.proactive = d.settings.chat.proactive === true;
     d.settings.chat.proactiveInterval = clamp(Number(d.settings.chat.proactiveInterval) || 300, 1, 7200);
     d.settings.chat.proactivePlans = normalizeChatProactivePlans(d.settings.chat.proactivePlans);
+    const memDefaults = { on: true, everyN: 10, minGapMin: 5, minChars: 8, maxMsgs: 40, maxChars: 2e3, maxItems: 1, staleHours: 24 };
+    const memCfg2 = { ...memDefaults, ...d.settings.chat.memCfg && typeof d.settings.chat.memCfg === "object" ? d.settings.chat.memCfg : {} };
+    memCfg2.on = memCfg2.on !== false;
+    memCfg2.everyN = clamp(Number(memCfg2.everyN) || 10, 1, 200);
+    memCfg2.minGapMin = clamp(Number(memCfg2.minGapMin) || 5, 0, 1440);
+    memCfg2.minChars = clamp(Number(memCfg2.minChars) || 8, 0, 500);
+    memCfg2.maxMsgs = clamp(Number(memCfg2.maxMsgs) || 40, 1, 500);
+    memCfg2.maxChars = clamp(Number(memCfg2.maxChars) || 2e3, 100, 2e4);
+    memCfg2.maxItems = clamp(Number(memCfg2.maxItems) || 1, 1, 5);
+    memCfg2.staleHours = clamp(Number(memCfg2.staleHours) || 24, 1, 720);
+    d.settings.chat.memCfg = memCfg2;
     if (needWaitScale) {
       const lo = Number(legacyChat.waitMin);
       const hi = Number(legacyChat.waitMax);
@@ -1361,6 +1372,20 @@
       d.settings.chat.waitGuard = true;
     }
     d.settings.chat.waitUnit = "s";
+    if (!d.settings.chat.waitFastGuard) {
+      const lo0 = Number(d.settings.chat.waitMin);
+      const hi0 = Number(d.settings.chat.waitMax);
+      if (lo0 === 3 && hi0 === 7) {
+        d.settings.chat.waitMin = 15;
+        d.settings.chat.waitMax = 20;
+      } else {
+        const lo = clamp(isFinite(lo0) && lo0 > 0 ? lo0 : 15, 15, 600);
+        const hi = clamp(isFinite(hi0) && hi0 > 0 ? hi0 : Math.max(lo + 5, 20), 15, 600);
+        d.settings.chat.waitMin = lo;
+        d.settings.chat.waitMax = Math.max(hi, lo);
+      }
+      d.settings.chat.waitFastGuard = true;
+    }
     d.settings.board = { ...{ dailyTime: "21:30", cardMin: 1, cardMax: 3, proactiveExtra: false, plans: [] }, ...d.settings.board || {} };
     d.settings.letter = { ...{ cardMin: 2, cardMax: 4, waitMin: 4, waitMax: 12, proactive: false, interval: 3 }, ...d.settings.letter || {} };
     d.settings.data = d.settings.data || { webdav: { url: "", user: "", path: "/Clip/" }, scopes: SCOPES.map((s) => s[0]), reminder: { on: true, freq: "weekly", day: 0, time: "20:00", lastAt: 0 }, backupRecords: [] };
@@ -1371,6 +1396,7 @@
     mergeModelPool(d);
     d.ai.roles = d.ai.roles || {};
     d.ai.memories = Array.isArray(d.ai.memories) ? d.ai.memories : [];
+    d.ai.memCursor = d.ai.memCursor && typeof d.ai.memCursor === "object" && !Array.isArray(d.ai.memCursor) ? d.ai.memCursor : {};
     d.ai.tokenUsage = Array.isArray(d.ai.tokenUsage) ? d.ai.tokenUsage : [];
     d.ai.failures = Array.isArray(d.ai.failures) ? d.ai.failures : [];
     d.ai.autoHistory = Array.isArray(d.ai.autoHistory) ? d.ai.autoHistory : [];
@@ -1820,6 +1846,55 @@
     else delete db.data.ui.boardDrafts[roleId];
     save();
   }
+  var CALL_LAYOUT_KEYS = { float: "clip.call.float.v1", pill: "clip.call.pill.v1" };
+  function readCallLayout() {
+    const out = {};
+    try {
+      for (const [field, key] of Object.entries(CALL_LAYOUT_KEYS)) {
+        const value = JSON.parse(localStorage.getItem(key) || "null");
+        if (value && typeof value === "object" && !Array.isArray(value)) out[field] = value;
+      }
+    } catch {
+    }
+    return out;
+  }
+  function applyCallLayout(layout) {
+    if (!layout || typeof layout !== "object" || Array.isArray(layout)) return;
+    try {
+      for (const [field, key] of Object.entries(CALL_LAYOUT_KEYS)) {
+        const value = layout[field];
+        if (value && typeof value === "object" && !Array.isArray(value)) localStorage.setItem(key, JSON.stringify(value));
+      }
+    } catch {
+    }
+  }
+  function isPlainObject(value) {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+  function mergeDeep(base, patch) {
+    if (!isPlainObject(patch)) return patch;
+    const out = isPlainObject(base) ? { ...base } : {};
+    for (const [key, value] of Object.entries(patch)) {
+      if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+      out[key] = isPlainObject(value) ? mergeDeep(out[key], value) : value;
+    }
+    return out;
+  }
+  function mergeById(base, patch) {
+    const out = Array.isArray(base) ? base.slice() : [];
+    const seen = new Set(out.map((x) => x && x.id).filter(Boolean));
+    (Array.isArray(patch) ? patch : []).forEach((x) => {
+      if (!x || !x.id) {
+        out.push(x);
+        return;
+      }
+      if (!seen.has(x.id)) {
+        seen.add(x.id);
+        out.push(x);
+      }
+    });
+    return out;
+  }
   function exportData(scopes = SCOPES.map((s) => s[0])) {
     const set = new Set(scopes);
     const data = {};
@@ -1833,6 +1908,11 @@
       delete meta.letters;
       delete meta.board;
       delete meta.collections;
+      const callLayout = readCallLayout();
+      if (Object.keys(callLayout).length) {
+        meta.ui = meta.ui || {};
+        meta.ui.callLayout = callLayout;
+      }
       data.meta = meta;
     }
     return { app: "\u5939\u5B50", version: "2.0", schema: 20, exportedAt: (/* @__PURE__ */ new Date()).toISOString(), scopes: [...set], data };
@@ -1840,6 +1920,7 @@
   function importData(obj, mode = "merge") {
     const src = obj && obj.data ? obj.data : obj;
     if (!src || typeof src !== "object") throw new Error("\u6587\u4EF6\u683C\u5F0F\u4E0D\u6B63\u786E");
+    const callLayout = obj?.data?.meta?.ui?.callLayout || obj?.data?.ui?.callLayout || obj?.meta?.ui?.callLayout || obj?.ui?.callLayout || src?.meta?.ui?.callLayout || src?.ui?.callLayout;
     let incoming;
     if (typeof src.version === "number" && src.version < 20) {
       incoming = migrateV11(src).data;
@@ -1873,6 +1954,7 @@
           if (!seen.has(x.id)) cur.board.entries.push(x);
         });
       }
+      if (incoming.board?.meta) cur.board.meta = mergeDeep(cur.board.meta || {}, incoming.board.meta);
       if (incoming.collections) {
         const seen = new Set(cur.collections.map((x) => x.id));
         incoming.collections.forEach((x) => {
@@ -1889,21 +1971,41 @@
           });
         }
       });
-      if (m.profile) cur.profile = { ...cur.profile, ...m.profile };
-      if (m.settings) cur.settings = { ...cur.settings, ...m.settings };
-      if (m.ai) cur.ai = { ...cur.ai, ...m.ai };
-      if (m.ui) cur.ui = { ...cur.ui, ...m.ui };
+      if (m.profile) cur.profile = mergeDeep(cur.profile, m.profile);
+      if (m.settings) cur.settings = mergeDeep(cur.settings, m.settings);
+      if (m.ai) {
+        const incomingAi = { ...m.ai };
+        ["memories", "failures", "autoHistory", "tokenUsage"].forEach((key) => {
+          if (Array.isArray(incomingAi[key])) {
+            cur.ai[key] = mergeById(cur.ai[key], incomingAi[key]);
+            delete incomingAi[key];
+          }
+        });
+        cur.ai = mergeDeep(cur.ai, incomingAi);
+      }
+      if (m.ui) {
+        const incomingUi = { ...m.ui };
+        ["recentCards", "recentMemories"].forEach((key) => {
+          if (Array.isArray(incomingUi[key])) {
+            cur.ui[key] = Array.from(/* @__PURE__ */ new Set([...cur.ui[key] || [], ...incomingUi[key]]));
+            delete incomingUi[key];
+          }
+        });
+        cur.ui = mergeDeep(cur.ui, incomingUi);
+      }
       const importedActive = incoming.activeRoleId || incoming.meta && incoming.meta.activeRoleId;
       if (importedActive && cur.roles.some((r) => r.id === importedActive)) cur.activeRoleId = importedActive;
     }
     db.data = normalizeLoaded(db.data);
     syncActiveModelKey("chat");
     syncActiveModelKey("tools");
+    applyCallLayout(callLayout);
     save(true);
   }
   async function clearAllData() {
     db.data = seedData();
     localStorage.removeItem(SECRET_KEY);
+    Object.values(CALL_LAYOUT_KEYS).forEach((key) => localStorage.removeItem(key));
     pendingSave = pendingSave.then(async () => {
       try {
         await idbClear();
@@ -2208,6 +2310,8 @@
   var timer = null;
   var lastBoardEnsure = 0;
   var activeJobs = /* @__PURE__ */ new Set();
+  var GROUP_WINDOW_MS = 1e4;
+  var meMsgGroup = /* @__PURE__ */ new Map();
   var CHAT_FAILURE_REASONS = {
     NO_KEY: "\u672A\u914D\u7F6E\u804A\u5929 API \u5BC6\u94A5",
     KEY_EXPIRED: "\u804A\u5929\u5BC6\u94A5\u5DF2\u8FC7\u671F",
@@ -2363,6 +2467,33 @@ ${close}`;
     const st = db.data.settings.chat;
     const aiMode = !!db.data.ai.chat.enabled;
     let useAi = false;
+    const at = now();
+    const group = meMsgGroup.get(roleId) || {};
+    const inGroup = Number(group.lastAt) > 0 && at - Number(group.lastAt) <= GROUP_WINDOW_MS;
+    group.lastAt = at;
+    if (inGroup) {
+      const pending = db.data.jobs.find((j) => j.type === "chat_reply" && j.roleId === roleId && j.status === "pending" && !j.payload?.proactive);
+      if (pending) {
+        meMsgGroup.set(roleId, group);
+        const waitSeconds2 = clamp(rand(Number(st.waitMin) || 15, Number(st.waitMax) || 20), 15, 600);
+        pending.payload = {
+          ...pending.payload,
+          messageId: msg.id,
+          quoteId: msg.quoteId || pending.payload.quoteId || null,
+          waitSeconds: waitSeconds2,
+          groupCount: Number(pending.payload.groupCount || 1) + 1
+        };
+        pending.dueAt = at + waitSeconds2 * 1e3;
+        pending.createdAt = at;
+        save();
+        updateTyping();
+        return;
+      }
+      if (group.noReply) {
+        meMsgGroup.set(roleId, group);
+        return;
+      }
+    }
     if (aiMode) {
       const ready = chatConfigReady();
       if (ready.ok) useAi = true;
@@ -2374,9 +2505,15 @@ ${close}`;
       save();
       return;
     }
-    if (st.readNoReply && msg.kind !== "action" && Math.random() < 0.2) return;
+    if (st.readNoReply && msg.kind !== "action" && Math.random() < 0.2) {
+      group.noReply = true;
+      meMsgGroup.set(roleId, group);
+      return;
+    }
+    group.noReply = false;
+    meMsgGroup.set(roleId, group);
     const replyCount = resolveReplyCount(st.replyCount);
-    const waitSeconds = clamp(rand(Number(st.waitMin) || 3, Number(st.waitMax) || 7), 1, 600);
+    const waitSeconds = clamp(rand(Number(st.waitMin) || 15, Number(st.waitMax) || 20), 15, 600);
     const job = {
       id: uid("job"),
       type: "chat_reply",
@@ -2391,7 +2528,8 @@ ${close}`;
         cardMin: clamp(Number(st.cardMin) || 1, 1, 6),
         cardMax: clamp(Number(st.cardMax) || 2, 1, 6),
         waitSeconds,
-        quoteId: msg.quoteId || null
+        quoteId: msg.quoteId || null,
+        groupCount: 1
       }
     };
     db.data.jobs.push(job);
@@ -2399,17 +2537,34 @@ ${close}`;
     bus.emit("job:new", job);
   }
   function createChatFailure(roleId, msg, reason, detail = "", model = "", payload = {}) {
-    const failure = addFailure({
-      roleId,
-      model,
-      stage: "\u804A\u5929\u8F93\u51FA",
-      reason,
-      detail,
-      messageId: msg?.id || null,
-      originalText: msg?.text || "",
-      payload,
-      status: "failed"
-    });
+    const prevId = payload && payload.retryOf ? payload.retryOf : "";
+    const prev = prevId ? db.data.ai.failures.find((f) => f.id === prevId) : null;
+    let failure = null;
+    if (prev && prev.status !== "resolved") {
+      failure = updateFailure(prevId, {
+        status: "failed",
+        reason,
+        detail,
+        model: model || prev.model || "",
+        messageId: msg?.id || prev.messageId || null,
+        originalText: msg?.text || prev.originalText || "",
+        retries: (Number(prev.retries) || 0) + 1,
+        lastRetryAt: now()
+      });
+    }
+    if (!failure) {
+      failure = addFailure({
+        roleId,
+        model,
+        stage: "\u804A\u5929\u8F93\u51FA",
+        reason,
+        detail,
+        messageId: msg?.id || null,
+        originalText: msg?.text || "",
+        payload,
+        status: "failed"
+      });
+    }
     const ev = addSystemEvent(roleId, "send_failed", { reason: `\u53D1\u9001\u5931\u8D25 \xB7 ${reason}`, failureId: failure.id });
     emitMsg(ev);
     bus.emit("ai:failure", failure);
@@ -2476,22 +2631,135 @@ ${memoryText}` : "",
     if (!list.length) return [];
     return list.slice(0, count);
   }
-  async function extractMemories(roleId, userText, replyText) {
+  function memCfg() {
+    const c = db.data.settings.chat.memCfg || {};
+    return {
+      on: c.on !== false,
+      everyN: clamp(Number(c.everyN) || 10, 1, 200),
+      minGapMin: clamp(Number(c.minGapMin) || 5, 0, 1440),
+      minChars: clamp(Number(c.minChars) || 8, 0, 500),
+      maxMsgs: clamp(Number(c.maxMsgs) || 40, 1, 500),
+      maxChars: clamp(Number(c.maxChars) || 2e3, 100, 2e4),
+      maxItems: clamp(Number(c.maxItems) || 1, 1, 5),
+      staleMs: clamp(Number(c.staleHours) || 24, 1, 720) * 3600 * 1e3
+    };
+  }
+  function memCursor(roleId) {
+    db.data.ai.memCursor = db.data.ai.memCursor || {};
+    const c = db.data.ai.memCursor[roleId];
+    if (!c || typeof c !== "object") db.data.ai.memCursor[roleId] = { turns: 0, since: 0, lastAt: 0, lastMsgId: "" };
+    return db.data.ai.memCursor[roleId];
+  }
+  function countMemoryRound(job) {
+    if (!job || job.status !== "done") return;
+    if (job.payload?.proactive) return;
+    const cfg = memCfg();
+    if (!cfg.on) return;
+    const mid = String(job.payload?.messageId || "");
+    if (!mid) return;
+    const src = getMessage(mid);
+    if (!src || src.kind !== "text") return;
+    if (String(src.text || "").trim().length < cfg.minChars) return;
+    const cursor = memCursor(job.roleId);
+    if (cursor.lastMsgId === mid) return;
+    cursor.lastMsgId = mid;
+    const wasEmpty = !(Number(cursor.turns) > 0);
+    cursor.turns = (Number(cursor.turns) || 0) + 1;
+    if (wasEmpty || !cursor.since) cursor.since = Number(src.at || 0) || now();
+    save();
+    maybeExtractMemories(job.roleId);
+  }
+  function memoryInputText(roleId, sinceTs) {
+    const cfg = memCfg();
+    const list = db.data.messages.filter((m) => m.roleId === roleId && m.from === "me" && m.kind === "text" && String(m.text || "").trim() && Number(m.at || 0) >= Number(sinceTs || 0)).sort((a, b) => a.at - b.at).slice(-cfg.maxMsgs);
+    const lines = [];
+    let total = 0;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const t = String(list[i].text || "").trim();
+      if (total + t.length > cfg.maxChars) break;
+      lines.unshift(t);
+      total += t.length;
+    }
+    return lines.join("\n");
+  }
+  function memBigrams(s) {
+    const chars = String(s || "").replace(/[\s\p{P}]/gu, "").toLowerCase();
+    const set = /* @__PURE__ */ new Set();
+    if (chars.length === 1) set.add(chars);
+    for (let i = 0; i < chars.length - 1; i++) set.add(chars.slice(i, i + 2));
+    return set;
+  }
+  function isSameMemory(a, b) {
+    const na = String(a || "").replace(/[\s\p{P}]/gu, "").toLowerCase();
+    const nb = String(b || "").replace(/[\s\p{P}]/gu, "").toLowerCase();
+    if (!na || !nb) return false;
+    if (na === nb) return true;
+    if (na.includes(nb) || nb.includes(na)) return Math.min(na.length, nb.length) >= 4;
+    if (Math.min(na.length, nb.length) < 6) return false;
+    const A = memBigrams(na), B = memBigrams(nb);
+    if (!A.size || !B.size) return false;
+    let hit = 0;
+    A.forEach((x) => {
+      if (B.has(x)) hit++;
+    });
+    return hit / (A.size + B.size - hit) >= 0.5;
+  }
+  function maybeExtractMemories(roleId) {
+    const cfg = memCfg();
+    if (!cfg.on) return;
+    const cursor = memCursor(roleId);
+    const turns = Number(cursor.turns) || 0;
+    if (!turns) return;
+    const t = now();
+    const gapOk = !cfg.minGapMin || !cursor.lastAt || t - Number(cursor.lastAt) >= cfg.minGapMin * 6e4;
+    const stale = !!cursor.since && t - Number(cursor.since) >= cfg.staleMs;
+    if (turns < cfg.everyN && !stale) return;
+    if (!gapOk) return;
+    const text = memoryInputText(roleId, cursor.since || 0);
+    const ok = text.trim().length >= cfg.minChars;
+    cursor.turns = 0;
+    cursor.since = 0;
+    cursor.lastMsgId = "";
+    if (ok) cursor.lastAt = t;
+    save();
+    if (!ok) return;
+    void extractMemories(roleId, text);
+  }
+  async function extractMemories(roleId, userText) {
     try {
       const ready = chatConfigReady();
       if (!ready.ok) return;
-      const sys = `\u4F60\u8D1F\u8D23\u4ECE\u4E00\u6BB5\u804A\u5929\u4E2D\u63D0\u53D6\u5173\u4E8E\u7528\u6237\u7684\u957F\u671F\u8BB0\u5FC6\u3002\u53EA\u8FD4\u56DE JSON\uFF1A{"memories":[{"type":"\u504F\u597D|\u4E60\u60EF|\u5173\u7CFB|\u91CD\u8981\u4E8B\u9879","text":"\u4E0D\u8D85\u8FC750\u5B57"}]}\u3002\u4E0D\u8981\u7F16\u9020\uFF0C\u4E0D\u8981\u63D0\u53D6\u4E00\u6B21\u6027\u4E8B\u4EF6\uFF0C\u4E0D\u8981\u91CD\u590D\u5DF2\u6709\u8BB0\u5FC6\u3002`;
+      const cfg = memCfg();
+      const system = [
+        '\u4F60\u8D1F\u8D23\u4ECE\u7528\u6237\u8FD1\u671F\u8BF4\u8FC7\u7684\u8BDD\u91CC\uFF0C\u6311\u51FA\u503C\u5F97\u957F\u671F\u8BB0\u4F4F\u7684\u4FE1\u606F\u3002\u4E25\u683C\u6309 JSON \u8FD4\u56DE\uFF1A{"memories":[{"type":"\u504F\u597D|\u4E60\u60EF|\u5173\u7CFB|\u91CD\u8981\u4E8B\u9879","text":"\u4E0D\u8D85\u8FC750\u5B57"}]}\u3002',
+        "\u89C4\u5219\uFF1A",
+        '1. \u591A\u6570\u60C5\u51B5\u4E0B\u6CA1\u6709\u503C\u5F97\u8BB0\u7684\u5185\u5BB9\uFF0C\u8FD9\u65F6\u5FC5\u987B\u8FD4\u56DE {"memories":[]}\u3002\u7A7A\u6570\u7EC4\u662F\u5E38\u6001\uFF0C\u7EDD\u5BF9\u4E0D\u8981\u4E3A\u4E86\u5B8C\u6210\u4EFB\u52A1\u800C\u7F16\u9020\u3002',
+        "2. \u53EA\u4ECE\u300C\u7528\u6237\u8BF4\u8FC7\u7684\u8BDD\u300D\u91CC\u63D0\u53D6\u3002\u4E0D\u8981\u63A8\u6D4B\uFF0C\u4E0D\u8981\u4ECE\u8BDD\u9898\u3001\u60C5\u7EEA\u3001\u63D0\u95EE\u91CC\u53CD\u63A8\u504F\u597D\u3002",
+        '3. \u5FC5\u987B\u6709\u660E\u786E\u81EA\u8FF0\u7684\u8BC1\u636E\uFF0C\u4F8B\u5982"\u6211\u4E00\u822C\u2026""\u6211\u4E60\u60EF\u2026""\u6211\u4E0D\u559C\u6B22\u2026""\u6211\u53EB\u2026""\u6211\u5BF9\u2026\u8FC7\u654F"\u3002\u53EA\u662F\u63D0\u5230\u67D0\u4EF6\u4E8B\u3001\u611F\u53F9\u3001\u53CD\u95EE\u3001\u73A9\u7B11\uFF0C\u90FD\u4E0D\u7B97\u3002',
+        "4. \u53EA\u8BB0\u957F\u671F\u6709\u6548\u3001\u4EE5\u540E\u8FD8\u7528\u5F97\u4E0A\u7684\u4FE1\u606F\u3002\u4ECA\u5929\u5403\u4E86\u4EC0\u4E48\u3001\u6B64\u523B\u5728\u505A\u4EC0\u4E48\u3001\u4E34\u65F6\u60C5\u7EEA\u3001\u4E00\u6B21\u6027\u4E8B\u4EF6\uFF0C\u4E00\u5F8B\u4E0D\u63D0\u53D6\u3002",
+        "5. \u7C7B\u578B\u300C\u4E60\u60EF\u300D\u5FC5\u987B\u5E26\u9891\u7387\u6216\u65F6\u95F4\u7EBF\u7D22\uFF08\u6BCF\u5929/\u603B\u662F/\u901A\u5E38/\u6BCF\u6B21/\u5468\u672B\u2026\uFF09\uFF0C\u5426\u5219\u4E0D\u8BB8\u7528\u8FD9\u4E2A\u7C7B\u578B\u3002",
+        "6. \u53EA\u5199\u7528\u6237\u80FD\u786E\u8BA4\u7684\u4E8B\u5B9E\u53E5\u3002\u7981\u6B62\u300C\u503E\u5411\u4E8E\u300D\u300C\u4F3C\u4E4E\u300D\u300C\u53EF\u80FD\u300D\u300C\u770B\u8D77\u6765\u300D\u8FD9\u7C7B\u89C2\u5BDF\u5F0F\u63AA\u8F9E\u3002",
+        "7. \u4E0D\u8981\u91CD\u590D\u5DF2\u6709\u8BB0\u5FC6\uFF1B\u4E0E\u5DF2\u6709\u8BB0\u5FC6\u8BED\u4E49\u76F8\u540C\u7684\u4E00\u5F8B\u4E0D\u8FD4\u56DE\u3002",
+        "8. \u4E00\u6B21\u6700\u591A\u8FD4\u56DE 1 \u6761\u3002\u4E0D\u786E\u5B9A\u5C31\u4E0D\u8981\u8FD4\u56DE\u3002",
+        "\u53CD\u4F8B\uFF08\u8FD9\u4E9B\u90FD\u4E0D\u5E94\u63D0\u53D6\uFF09\uFF1A",
+        '- "\u4ECA\u5929\u597D\u7D2F\u554A" \u2192 \u4E0D\u63D0\u53D6',
+        '- "\u4F60\u89C9\u5F97\u5462" \u2192 \u4E0D\u63D0\u53D6',
+        '- "\u521A\u5403\u5B8C\u706B\u9505" \u2192 \u4E0D\u63D0\u53D6\uFF08\u4E00\u6B21\u6027\u4E8B\u4EF6\uFF09',
+        '- "\u8FD9\u4E2A\u7535\u5F71\u633A\u597D\u770B" \u2192 \u4E0D\u63D0\u53D6\uFF08\u5BF9\u8BDD\u9898\u7684\u8BC4\u4EF7\uFF0C\u4E0D\u662F\u5BF9\u7528\u6237\u7684\u957F\u671F\u63CF\u8FF0\uFF09',
+        '- "\u6211\u4E00\u822C\u665A\u4E0A\u5341\u4E00\u70B9\u540E\u624D\u56DE\u6D88\u606F" \u2192 \u53EF\u4EE5\u63D0\u53D6\uFF08\u660E\u786E\u81EA\u8FF0 + \u957F\u671F\u6709\u6548\uFF09'
+      ].join("\n");
+      const existing = memoriesFor(roleId);
       const user = `\u5DF2\u6709\u8BB0\u5FC6\uFF1A
-${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
+${existing.map((m) => `- ${m.type || ""}\uFF1A${m.text}`).join("\n") || "\u65E0"}
 
-\u7528\u6237\u8BF4\uFF1A${userText || ""}
-\u5BF9\u65B9\u56DE\u590D\uFF1A${replyText || ""}`;
+\u7528\u6237\u8FD1\u671F\u8BF4\u8FC7\u7684\u8BDD\uFF1A
+${userText || ""}`;
       const res = await chatCompletion({
         baseUrl: ready.baseUrl,
         apiKey: ready.apiKey,
         model: ready.model,
         temperature: 0.25,
-        messages: [{ role: "system", content: sys }, { role: "user", content: user }],
+        messages: [{ role: "system", content: system }, { role: "user", content: user }],
         timeoutMs: 6e4
       });
       let parsed;
@@ -2501,9 +2769,16 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         return;
       }
       const list = Array.isArray(parsed) ? parsed : parsed?.memories || [];
-      list.slice(0, 3).forEach((m) => {
-        if (m?.text) addMemory(roleId, m.type || "\u504F\u597D", m.text);
-      });
+      const pools = existing.slice();
+      let kept = 0;
+      for (const m of list.slice(0, 5)) {
+        const t = String(m?.text || "").trim();
+        if (!t) continue;
+        if (pools.some((e) => isSameMemory(e.text, t))) continue;
+        const item = addMemory(roleId, m.type || "\u504F\u597D", t);
+        if (item) pools.push(item);
+        if (++kept >= cfg.maxItems) break;
+      }
       if (res.usage.input || res.usage.output) recordUsage({ roleId, model: ready.model, input: res.usage.input, output: res.usage.output, turns: 0, kind: "memory" });
     } catch (e) {
     }
@@ -2661,7 +2936,6 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         recordUsage({ roleId, model: ready.model, input: res.usage.input, output: res.usage.output, turns: 1, kind: "chat" });
       }
       if (job.payload.retryOf) updateFailure(job.payload.retryOf, { status: "resolved", resolvedAt: now() });
-      if (msg) void extractMemories(roleId, msg.text || "", replies.join("\n"));
       job.status = "done";
       job.doneAt = now();
       save();
@@ -2714,7 +2988,14 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
     });
     const result = await Promise.race([work, timeout]);
     clearTimeout(timerId);
-    if (result !== "timeout") return;
+    if (result !== "timeout") {
+      try {
+        countMemoryRound(job);
+      } catch (e) {
+        console.warn("countMemoryRound", e);
+      }
+      return;
+    }
     console.warn("\u56DE\u590D\u4EFB\u52A1\u8D85\u8FC7\u786C\u8D85\u65F6\uFF0C\u5F3A\u5236\u6536\u5C3E", job.id);
     job.runId = "aborted:" + now();
     if (job.status !== "running") return;
@@ -4564,9 +4845,12 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
   function actionText(text, roleObj, from = "ta") {
     const r = roleObj || activeRole();
     const p = db.data.profile;
-    const target2 = from === "me" ? r.name : "\u4F60";
-    const body = String(text || "").replace(/\{target\}/g, target2).replace(/\{ta\}/g, r.name).replace(/\{me\}/g, p.name);
-    return from === "me" ? `\u4F60${body}` : `${r.name}${body}`;
+    const meName = String(p.name || "").trim() || "\u6211";
+    const taName = String(r.name || "").trim() || "TA";
+    const sender = from === "me" ? meName : taName;
+    const target2 = from === "me" ? taName : meName;
+    const body = String(text || "").replace(/\{target\}/g, target2).replace(/\{ta\}/g, taName).replace(/\{me\}/g, meName);
+    return `${sender}${body}`;
   }
   function statusText(roleObj) {
     return statusCard(roleObj || activeRole()).text || "\u5728\u7EBF";
@@ -5406,6 +5690,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
   init_icons();
   init_util();
   var WEEK = ["\u4E00", "\u4E8C", "\u4E09", "\u56DB", "\u4E94", "\u516D", "\u65E5"];
+  var boardOpenedThisSession = false;
   function startOfWeekMon(d) {
     const x = startOfDay(d);
     const w = (x.getDay() + 6) % 7;
@@ -5497,7 +5782,12 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
   }
   function Board(root, ctx) {
     const role = activeRole();
-    let selected = db.data.board.meta.selectedDate || ymd(/* @__PURE__ */ new Date());
+    const todayStr = ymd(/* @__PURE__ */ new Date());
+    let selected = boardOpenedThisSession ? db.data.board.meta.selectedDate || todayStr : todayStr;
+    if (!boardOpenedThisSession) {
+      boardOpenedThisSession = true;
+      db.data.board.meta.selectedDate = todayStr;
+    }
     let expanded = !!db.data.board.meta.monthExpanded;
     let dayFilter = !!db.data.board.meta.dayFilter;
     let keyword = "";
@@ -8284,6 +8574,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
             groupName: groupLabel(groupId),
             cards: chunks[i],
             prompt,
+            // 每条给 6 秒预算，慢模型也不至于被判超时
             timeoutMs: Math.max(12e4, chunks[i].length * 6e3)
           });
           if (!alive) return;
@@ -8437,7 +8728,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       <div class="v2-batch-confirm-steps">
         <div class="v2-batch-confirm-step"><i>1</i><span>\u8BFB\u53D6 ${cards.length} \u6761</span></div>
         <em>${icon("right")}</em>
-        <div class="v2-batch-confirm-step"><i>2</i><span>\u751F\u6210\u5BF9\u6BD4${batches > 1 ? ` \u00B7 ${batches} \u6279` : ""}</span></div>
+        <div class="v2-batch-confirm-step"><i>2</i><span>\u751F\u6210\u5BF9\u6BD4${batches > 1 ? ` \xB7 ${batches} \u6279` : ""}</span></div>
         <em>${icon("right")}</em>
         <div class="v2-batch-confirm-step"><i>3</i><span>\u7B49\u5F85\u786E\u8BA4</span></div>
       </div>
@@ -9202,8 +9493,8 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
   </div>`;
     root.querySelector("#btnBack").onclick = () => back("/ai-agent/failures");
     root.querySelector("#deleteFailure").onclick = async () => {
-      if (!(await confirmDialog({ title: "\u5220\u9664\u8FD9\u6761\u5931\u8D25\u8BB0\u5F55\uFF1F", text: "\u53EA\u5220\u9664\u672C\u5730\u8BB0\u5F55\uFF0C\u4E0D\u5F71\u54CD\u5DF2\u53D1\u9001\u7684\u804A\u5929\u5185\u5BB9\u548C\u6A21\u578B\u670D\u52A1\u3002", ok: "\u786E\u8BA4\u5220\u9664", danger: true }))) return;
-      db.data.ai.failures = (db.data.ai.failures || []).filter(x => x.id !== f.id);
+      if (!await confirmDialog({ title: "\u5220\u9664\u8FD9\u6761\u5931\u8D25\u8BB0\u5F55\uFF1F", text: "\u53EA\u5220\u9664\u672C\u5730\u8BB0\u5F55\uFF0C\u4E0D\u5F71\u54CD\u5DF2\u53D1\u9001\u7684\u804A\u5929\u5185\u5BB9\u548C\u6A21\u578B\u670D\u52A1\u3002", ok: "\u786E\u8BA4\u5220\u9664", danger: true })) return;
+      db.data.ai.failures = (db.data.ai.failures || []).filter((x) => x.id !== f.id);
       save();
       toast("\u5DF2\u5220\u9664", { ic: "trash" });
       back("/ai-agent/failures");
@@ -9534,7 +9825,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         <div class="v2-choice-row"><div><b>\u6D88\u606F\u56DE\u590D\u6570\u91CF</b></div></div>
         <div class="v2-choice-row" style="margin-top:10px">${REPLY_OPTIONS.map(([v, n]) => `<button class="${String(st.replyCount) === v ? "on" : ""}" data-reply="${v}">${n}</button>`).join("")}</div>
         ${aiOn ? "" : dualRange({ key: "chatCard", min: 1, max: 6, value: [st.cardMin, st.cardMax], unit: "\u6761", title: "\u5355\u6761\u5B57\u5361\u62FC\u63A5\u6570\u91CF", sub: "" })}
-        ${dualRange({ key: "chatWait", min: 1, max: 600, value: [st.waitMin, st.waitMax], unit: "\u79D2", title: "\u7B49\u5F85\u901F\u5EA6\u533A\u95F4", sub: "", fmt: "wait" })}
+        ${dualRange({ key: "chatWait", min: 15, max: 600, value: [st.waitMin, st.waitMax], unit: "\u79D2", title: "\u7B49\u5F85\u901F\u5EA6\u533A\u95F4", sub: "", fmt: "wait" })}
       </div>
       <div class="v2-section-label">\u4E3B\u52A8\u56DE\u590D <span>\u4EC5\u5F53\u524D\u5BF9\u8BDD</span></div>
       <div class="v2-set-card">
@@ -9868,7 +10159,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
       <div class="v2-data-hero">
         <small>YOUR DATA</small>
         <h2>\u672C\u5730\u6570\u636E\u4E0E\u5907\u4EFD</h2>
-        <p>\u5BFC\u5165\u3001\u5BFC\u51FA\u548C\u5907\u4EFD\u7684\u5BF9\u8C61\u90FD\u662F\u4F60\u7684\u804A\u5929\u4E0E\u7528\u6237\u5185\u5BB9\u3002\u672C\u5730\u6570\u636E\u4FDD\u5B58\u5728\u6D4F\u89C8\u5668 IndexedDB \u4E2D\uFF0C\u9002\u5408\u5B58\u653E\u8F83\u5927\u7684\u56FE\u7247\u4E0E\u5907\u4EFD\u3002</p>
+        <p>\u5BFC\u5165\u3001\u5BFC\u51FA\u548C\u5907\u4EFD\u7684\u5BF9\u8C61\u662F\u4F60\u7684\u804A\u5929\u4E0E\u7528\u6237\u5185\u5BB9\uFF0C\u5305\u542B\u804A\u5929\u3001\u4FE1\u5C01\u3001\u7559\u8A00\u3001\u6536\u85CF\uFF0C\u4EE5\u53CA\u89D2\u8272\u4E0E\u5B57\u5361\u3001\u5BF9\u65B9\u72B6\u6001\u3001AI \u914D\u7F6E\u4E0E\u8BB0\u5FC6\u3001\u4E3B\u52A8\u56DE\u590D\u8BA1\u5212\u3001\u901A\u8BDD\u5E03\u5C40\u548C\u5404\u7C7B\u8BBE\u7F6E\u3002\u672C\u5730\u6570\u636E\u4FDD\u5B58\u5728\u6D4F\u89C8\u5668 IndexedDB \u4E2D\uFF1BAI \u5BC6\u94A5\u548C WebDAV \u5BC6\u7801\u4E0D\u4F1A\u5199\u5165\u5907\u4EFD\u3002</p>
         <div class="v2-data-stats"><div><b>${esc(fmtBytes(storageUsed()))}</b><span>\u5F53\u524D\u672C\u5730\u6570\u636E</span></div><div><b>${esc(lastBackupLabel())}</b><span>\u6700\u8FD1\u6210\u529F\u5907\u4EFD</span></div></div>
       </div>
       <div class="v2-section-label">\u672C\u5730\u5BFC\u5165\u5BFC\u51FA</div>
@@ -10004,7 +10295,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
         const ok = await confirmDialog({
           title: "\u5BFC\u5165\u8FD9\u4EFD\u5907\u4EFD\uFF1F",
           iconHtml: icon("upload"),
-          bodyHtml: `<p>\u5907\u4EFD\u5305\u4E2D\u7684\u804A\u5929\u6D88\u606F\u3001\u4FE1\u5C01\u3001\u7559\u8A00\u3001\u6536\u85CF\u548C\u8D44\u6599\u8BBE\u7F6E\u5C06\u5199\u5165\u5F53\u524D\u672C\u5730\u6570\u636E\u3002</p>
+          bodyHtml: `<p>\u5907\u4EFD\u5305\u4E2D\u7684\u804A\u5929\u6D88\u606F\u3001\u4FE1\u5C01\u3001\u7559\u8A00\u3001\u6536\u85CF\u548C\u8D44\u6599\u8BBE\u7F6E\u5C06\u5199\u5165\u5F53\u524D\u672C\u5730\u6570\u636E\u3002\u8D44\u6599\u4E0E\u8BBE\u7F6E\u5305\u542B\u89D2\u8272\u3001\u5B57\u5361\u5E93\u3001AI\u3001\u5BF9\u65B9\u72B6\u6001\u3001\u4E3B\u52A8\u56DE\u590D\u3001\u901A\u8BDD\u5E03\u5C40\u7B49\uFF1BAI \u5BC6\u94A5\u548C WebDAV \u5BC6\u7801\u4E0D\u5728\u5907\u4EFD\u4E2D\u3002</p>
           <div class="v2-import-warning"><b>\u5EFA\u8BAE\u5148\u5BFC\u51FA\u5F53\u524D\u6570\u636E</b><p>\u5BFC\u5165\u4F1A\u6539\u53D8\u73B0\u6709\u672C\u5730\u5185\u5BB9\u3002\u7EE7\u7EED\u524D\uFF0C\u8BF7\u786E\u8BA4\u6587\u4EF6\u6765\u6E90\u53EF\u4FE1\uFF0C\u5E76\u5DF2\u7ECF\u5907\u4EFD\u9700\u8981\u4FDD\u7559\u7684\u6570\u636E\u3002</p></div>
           <div class="v2-import-meta"><span>\u6587\u4EF6\u5927\u5C0F <b>${esc(fmtBytes(size || 0))}</b></span><span>${identified} \u7C7B\u7528\u6237\u6570\u636E</span></div>`,
           ok: "\u786E\u8BA4\u5BFC\u5165",
@@ -10060,7 +10351,7 @@ ${memoriesFor(roleId).map((m) => m.text).join("\n") || "\u65E0"}
           </button>`;
       }).join("")}</div>
         <div class="v2-export-bundle">${icon("fileText")}<div><b>\u5939\u5B50\u672C\u5730\u5907\u4EFD\u5305</b><p>\u5305\u542B\u4E0A\u8FF0 ${scopes.length} \u7C7B\u6570\u636E\uFF0C\u751F\u6210\u540E\u53EF\u81EA\u884C\u4FDD\u5B58\u6216\u8F6C\u79FB\u3002</p></div></div>
-        <div class="v2-export-footnote">\u751F\u6210\u6587\u4EF6\u540E\u7531\u4F60\u81EA\u884C\u4FDD\u5B58</div>
+        <div class="v2-export-footnote">\u751F\u6210\u6587\u4EF6\u540E\u7531\u4F60\u81EA\u884C\u4FDD\u5B58\u3002\u8D44\u6599\u3001\u5B57\u5361\u4E0E\u8BBE\u7F6E\u5305\u542B\u89D2\u8272\u3001\u5B57\u5361\u5E93\u3001AI \u914D\u7F6E\u4E0E\u8BB0\u5FC6\u3001\u5BF9\u65B9\u72B6\u6001\u3001\u4E3B\u52A8\u56DE\u590D\u8BA1\u5212\u3001\u901A\u8BDD\u5E03\u5C40\u7B49\uFF1BAI \u5BC6\u94A5\u548C WebDAV \u5BC6\u7801\u4E0D\u8FDB\u5165\u5907\u4EFD\u3002</div>
         <button class="btn green block v2-persona-save" id="doExport">\u751F\u6210\u672C\u5730\u5907\u4EFD\u5305</button>
       </div>
     </div>`;

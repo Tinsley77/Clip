@@ -9,6 +9,8 @@ import { esc, ymd, hm, fmtDateCN, startOfDay, highlight } from '../../util.js';
 import { pickImages, collect, findCollection, renderImages } from './shared.js';
 
 const WEEK = ['一', '二', '三', '四', '五', '六', '日'];
+// 本次启动后第一次打开留言板时，日期一律回到当天；之后的切换照旧保留
+let boardOpenedThisSession = false;
 
 function startOfWeekMon(d) {
   const x = startOfDay(d);
@@ -100,7 +102,13 @@ function calendarHtml(roleId, selected, expanded, notes) {
 
 export default function Board(root, ctx) {
   const role = activeRole();
-  let selected = db.data.board.meta.selectedDate || ymd(new Date());
+  const todayStr = ymd(new Date());
+  // 首次打开默认当天日期，不沿用上次浏览留下的 selectedDate
+  let selected = boardOpenedThisSession ? (db.data.board.meta.selectedDate || todayStr) : todayStr;
+  if (!boardOpenedThisSession) {
+    boardOpenedThisSession = true;
+    db.data.board.meta.selectedDate = todayStr;
+  }
   let expanded = !!db.data.board.meta.monthExpanded;
   let dayFilter = !!db.data.board.meta.dayFilter;
   let keyword = '';

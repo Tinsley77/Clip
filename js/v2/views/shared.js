@@ -13,12 +13,16 @@ export function me() { return db.data.profile; }
 export function actionText(text, roleObj, from = 'ta') {
   const r = roleObj || activeRole();
   const p = db.data.profile;
-  const target = from === 'me' ? r.name : '你';
+  // 呈现为「发送者名字 + 动作词 + 接收者名字」，统一用双方真实称呼，不再用「你」
+  const meName = String(p.name || '').trim() || '我';
+  const taName = String(r.name || '').trim() || 'TA';
+  const sender = from === 'me' ? meName : taName;
+  const target = from === 'me' ? taName : meName;
   const body = String(text || '')
     .replace(/\{target\}/g, target)
-    .replace(/\{ta\}/g, r.name)
-    .replace(/\{me\}/g, p.name);
-  return from === 'me' ? `你${body}` : `${r.name}${body}`;
+    .replace(/\{ta\}/g, taName)
+    .replace(/\{me\}/g, meName);
+  return `${sender}${body}`;
 }
 
 export function statusText(roleObj) { return statusCard(roleObj || activeRole()).text || '在线'; }

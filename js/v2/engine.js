@@ -16,13 +16,20 @@ let tickingSince = 0;
 let timer = null;
 let lastBoardEnsure = 0;
 const activeJobs = new Set();
-// 连续发送的消息判定为一组：同一角色 10 秒内的消息共用一条回复任务
+// 连续发送的消息判定为一组：同一角色 5 秒内的消息共用一条回复任务
 // 窗口必须小于「等待速度」下限，否则任务早就执行完了，补发的消息只能另起一组
-const GROUP_WINDOW_MS = 10000;
+const GROUP_WINDOW_MS = 5000;
 // 「正在输入」只在回复真正临近时才亮：距离 task 到期不足 3 秒（或已在生成中）才显示，
 // 之前一有排队任务就点亮，等待区间拉到 15–20 秒后会出现「一直正在输入却不回」的假动作
 const TYPING_LEAD_MS = 3000;
+// 后台冻结检测：正常 tick 间隔 1.5 秒；一次跳跃远超这个值，说明 App 期间被系统冻住/杀掉了。
+// 恢复时不能把冻结期间的到期任务全部补跑（会一次性涌出一堆消息），要按类型分别处理。
+const FREEZE_GAP_MS = 8000;
+// "App 最后一次活着"的时刻单独存 localStorage，不写主快照，避免频繁落盘
+const ALIVE_KEY = 'clip.lastAliveAt';
 const meMsgGroup = new Map();
+let lastTickAt = 0;
+let lastAliveMarked = 0;
 
 export const CHAT_FAILURE_REASONS = {
   NO_KEY: '未配置聊天 API 密钥',
@@ -190,7 +197,7 @@ function scheduleReplyForMessage(msg) {
     const pending = db.data.jobs.find(j => j.type === 'chat_reply' && j.roleId === roleId && j.status === 'pending' && !j.payload?.proactive);
     if (pending) {
       meMsgGroup.set(roleId, group);
-      const waitSeconds = clamp(rand(Number(st.waitMin) || 15, Number(st.waitMax) || 20), 15, 600);
+      const waitSeconds = clamp(rand(Number(st.waitMin) || 5, Number(st.waitMax) || 20), 5, 600);
       pending.payload = {
         ...pending.payload,
         messageId: msg.id,
@@ -227,7 +234,7 @@ function scheduleReplyForMessage(msg) {
   group.noReply = false;
   meMsgGroup.set(roleId, group);
   const replyCount = resolveReplyCount(st.replyCount);
-  const waitSeconds = clamp(rand(Number(st.waitMin) || 15, Number(st.waitMax) || 20), 15, 600);
+  const waitSeconds = clamp(rand(Number(st.waitMin) || 5, Number(st.waitMax) || 20), 5, 600);
   const job = {
     id: uid('job'), type: 'chat_reply', roleId, dueAt: now() + waitSeconds * 1000,
     status: 'pending', createdAt: now(),
@@ -289,7 +296,7 @@ function buildChatMessages(roleId, msg, replyCount, { proactive = false } = {}) 
     aiRole.personaPrompt || `你是${role.name}。`,
     `你叫 ${role.name}${nicknames ? '，用户也可能叫你：' + nicknames : ''}。`,
     `用户叫 ${profile.name}${userNick ? '，小名/爱称：' + userNick : ''}。`,
-    memoryText ? `你记得这些长期信息：\n${memoryText}` : '',
+    memoryText ? `你记得这些长期信息（条目里「我」指你自己，「你」指对方）：\n${memoryText}` : '',
     proactive
       ? `请保持${role.name}的口吻，现在没有新的用户消息，请根据最近的聊天主动发消息给用户，可以延续之前的话题、关心日常、分享一件小事或自然开启新话题。不要假装用户刚说了什么，不要重复最近说过的话。${list.length ? '' : '最近还没有聊天记录，请主动向用户打个招呼。'}`
       : `请保持${role.name}的口吻，回应用户当前这条消息。`,
@@ -453,26 +460,28 @@ async function extractMemories(roleId, userText) {
     if (!ready.ok) return;
     const cfg = memCfg();
     const system = [
-      '你负责从用户近期说过的话里，挑出值得长期记住的信息。严格按 JSON 返回：{"memories":[{"type":"偏好|习惯|关系|重要事项","text":"不超过50字"}]}。',
+      '你负责从「对方」近期说过的话里，挑出值得你长期记住的信息。严格按 JSON 返回：{"memories":[{"type":"偏好|习惯|关系|重要事项","text":"不超过50字"}]}。',
+      '视角规则（最重要，违反即视为错误）：',
+      '0. text 用「你」这个角色的第一人称口吻来写，是你自己心里的记录：用「我」指你自己（聊天里的这个角色），用「你」指对方（聊天的用户）。',
+     
       '规则：',
       '1. 多数情况下没有值得记的内容，这时必须返回 {"memories":[]}。空数组是常态，绝对不要为了完成任务而编造。',
-      '2. 只从「用户说过的话」里提取。不要推测，不要从话题、情绪、提问里反推偏好。',
+      '2. 只从「对方说过的话」里提取。不要推测，不要从话题、情绪、提问里反推偏好。',
       '3. 必须有明确自述的证据，例如"我一般…""我习惯…""我不喜欢…""我叫…""我对…过敏"。只是提到某件事、感叹、反问、玩笑，都不算。',
       '4. 只记长期有效、以后还用得上的信息。今天吃了什么、此刻在做什么、临时情绪、一次性事件，一律不提取。',
       '5. 类型「习惯」必须带频率或时间线索（每天/总是/通常/每次/周末…），否则不许用这个类型。',
-      '6. 只写用户能确认的事实句。禁止「倾向于」「似乎」「可能」「看起来」这类观察式措辞。',
-      '7. 不要重复已有记忆；与已有记忆语义相同的一律不返回。',
+      '6. 只写对方能确认的事实句，改写时不要改变事实本身。禁止「倾向于」「似乎」「可能」「看起来」这类观察式措辞。',
+      '7. 不要重复已有记忆；与已有记忆语义相同的一律不返回（忽略视角用词差异）。',
       '8. 一次最多返回 1 条。不确定就不要返回。',
       '反例（这些都不应提取）：',
       '- "今天好累啊" → 不提取',
       '- "你觉得呢" → 不提取',
       '- "刚吃完火锅" → 不提取（一次性事件）',
       '- "这个电影挺好看" → 不提取（对话题的评价，不是对用户的长期描述）',
-      '- "我一般晚上十一点后才回消息" → 可以提取（明确自述 + 长期有效）',
+      '- "我一般晚上十一点后才回消息" → 可以提取，写成「你说过你通常十一点后才回消息」',
     ].join('\n');
     const existing = memoriesFor(roleId);
-    const user = `已有记忆：\n${existing.map(m => `- ${m.type || ''}：${m.text}`).join('\n') || '无'}\n\n用户近期说过的话：\n${userText || ''}`;
-    const res = await chatCompletion({
+    const user = `已有记忆：\n${existing.map(m => `- ${m.type || ''}：${m.text}`).join('\n') || '无'}\n\n用户近期说过的话：\n${userText || ''}`;    const res = await chatCompletion({
       baseUrl: ready.baseUrl, apiKey: ready.apiKey, model: ready.model, temperature: 0.25,
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }], timeoutMs: 60000,
     });
@@ -1027,6 +1036,63 @@ function processBoardOrLetter(job) {
   }
 }
 
+function markAlive(force = false) {
+  const t = now();
+  if (!force && t - lastAliveMarked < 10000) return;
+  lastAliveMarked = t;
+  try { localStorage.setItem(ALIVE_KEY, String(t)); } catch (e) {}
+}
+
+function readLastAlive() {
+  try { return Number(localStorage.getItem(ALIVE_KEY)) || 0; } catch (e) { return 0; }
+}
+
+/**
+ * 冻结恢复：把「App 不在的那段时间」里到期的任务按类型分别处理。
+ * - 聊天回复：重新开始等待（TA 看到你回来才回你），避免一次性涌出一堆旧消息
+ * - 主动回复：直接作废（它只该在 App 开着的时候发生）
+ * - 主动轮询：立刻重新评估
+ * - 留言 / 信封：保持原样照常补投（每天有上限，不会堆积）
+ */
+function reconcileFrozenGap(fromMs, toMs) {
+  if (!db.data || !Array.isArray(db.data.jobs)) return;
+  let dropped = 0, rearmed = 0, kept = 0;
+  db.data.jobs.forEach(job => {
+    if (job.status !== 'pending') return;
+    const due = Number(job.dueAt || 0);
+    if (!due || due > toMs) return;
+    if (job.type === 'chat_reply') {
+      if (job.payload && job.payload.proactive) {
+        job.status = 'expired';
+        job.doneAt = toMs;
+        job.reason = 'offline';
+        dropped++;
+      } else {
+        const wait = clamp(Number(job.payload && job.payload.waitSeconds) || rand(5, 20), 5, 600);
+        job.dueAt = toMs + wait * 1000;
+        job.createdAt = toMs;
+        rearmed++;
+      }
+    } else if (job.type === 'chat_proactive_check') {
+      job.dueAt = toMs + 2000;
+      rearmed++;
+    } else {
+      kept++;
+    }
+  });
+  if (dropped || rearmed) save();
+  if (dropped || rearmed || kept) {
+    console.log(`[resume] 离线约 ${Math.round((toMs - fromMs) / 1000)}s：重整 ${rearmed} 条，作废 ${dropped} 条，照常补投 ${kept} 条`);
+  }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') markAlive(true);
+  });
+  window.addEventListener('pagehide', () => markAlive(true));
+}
+
 export async function tick() {
   // 上一次 tick 卡在 await 里（网络挂起、请求不返回）时，强制复位，否则后面所有回复都不会执行
   if (ticking) {
@@ -1045,6 +1111,11 @@ export async function tick() {
   }
   ticking = true;
   tickingSince = now();
+  const tickAt = now();
+  const gap = lastTickAt ? tickAt - lastTickAt : 0;
+  lastTickAt = tickAt;
+  if (gap > FREEZE_GAP_MS) reconcileFrozenGap(tickAt - gap, tickAt);
+  markAlive();
   try {
     ensureBoardJobs();
     ensureLetterJobs();
@@ -1069,6 +1140,8 @@ export async function tick() {
 export function bootEngine() {
   if (booted) return;
   booted = true;
+  // 上次进程死掉前"最后活着的时刻"，用来识别这次启动是不是一次"冻结恢复"
+  lastTickAt = readLastAlive();
   // 上次刷新或崩溃时正在生成的那条回复会永远停在 running，这里把它放回队列重跑
   let revived = 0;
   db.data.jobs.forEach(j => {

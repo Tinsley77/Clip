@@ -1,4 +1,4 @@
-const CACHE = 'clip-v2.1.15';
+const CACHE = 'clip-v2.1.20';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const ASSETS = [
   './js/icons.js',
   './js/ui.js',
   './js/bus.js',
+  './js/v2/native-alarm.js',
   './js/v2/main.js',
   './js/v2/store.js',
   './js/v2/engine.js',
@@ -34,8 +35,7 @@ const ASSETS = [
   './icons/icon-512.png',
   './icons/apple-touch-icon-180.png',
   './icons/icon-maskable-512.png',
-  './icons/splash-bg.jpg',
-  './icons/splash-name.png',
+  './icons/splash.jpg',
 ];
 
 self.addEventListener('install', e => {

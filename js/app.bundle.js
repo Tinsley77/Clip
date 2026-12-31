@@ -1069,7 +1069,7 @@
           replyCount: "random",
           cardMin: 1,
           cardMax: 2,
-          waitMin: 15,
+          waitMin: 5,
           waitMax: 20,
           waitUnit: "s"
         },
@@ -1324,7 +1324,7 @@
     d.settings = d.settings || {};
     const legacyChat = d.settings.chat && typeof d.settings.chat === "object" ? d.settings.chat : {};
     const needWaitScale = legacyChat.waitUnit !== "s";
-    d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: "text", readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true, proactive: false, proactiveInterval: 300, proactivePlans: [], replyCount: "random", cardMin: 1, cardMax: 2, waitMin: 15, waitMax: 20, waitUnit: "s" }, ...legacyChat };
+    d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: "text", readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true, proactive: false, proactiveInterval: 300, proactivePlans: [], replyCount: "random", cardMin: 1, cardMax: 2, waitMin: 5, waitMax: 20, waitUnit: "s" }, ...legacyChat };
     d.settings.chat.emojiMixEnabled = d.settings.chat.emojiMixEnabled !== false;
     d.settings.chat.proactive = d.settings.chat.proactive === true;
     d.settings.chat.proactiveInterval = clamp(Number(d.settings.chat.proactiveInterval) || 300, 1, 7200);
@@ -1376,15 +1376,26 @@
       const lo0 = Number(d.settings.chat.waitMin);
       const hi0 = Number(d.settings.chat.waitMax);
       if (lo0 === 3 && hi0 === 7) {
-        d.settings.chat.waitMin = 15;
+        d.settings.chat.waitMin = 5;
         d.settings.chat.waitMax = 20;
       } else {
-        const lo = clamp(isFinite(lo0) && lo0 > 0 ? lo0 : 15, 15, 600);
-        const hi = clamp(isFinite(hi0) && hi0 > 0 ? hi0 : Math.max(lo + 5, 20), 15, 600);
+        const lo = clamp(isFinite(lo0) && lo0 > 0 ? lo0 : 5, 5, 600);
+        const hi = clamp(isFinite(hi0) && hi0 > 0 ? hi0 : Math.max(lo, 20), 5, 600);
         d.settings.chat.waitMin = lo;
         d.settings.chat.waitMax = Math.max(hi, lo);
       }
       d.settings.chat.waitFastGuard = true;
+    }
+    if (!d.settings.chat.waitFloor5Guard) {
+      const forced20 = d.settings.chat.waitFloor20Guard === true;
+      let lo1 = Number(d.settings.chat.waitMin);
+      let hi1 = Number(d.settings.chat.waitMax);
+      if (forced20 && lo1 === 20 && hi1 === 20) { lo1 = 5; hi1 = 20; }
+      const lo = clamp(isFinite(lo1) && lo1 > 0 ? lo1 : 5, 5, 600);
+      const hi = clamp(isFinite(hi1) && hi1 > 0 ? hi1 : Math.max(lo, 20), 5, 600);
+      d.settings.chat.waitMin = lo;
+      d.settings.chat.waitMax = Math.max(hi, lo);
+      d.settings.chat.waitFloor5Guard = true;
     }
     d.settings.board = { ...{ dailyTime: "21:30", cardMin: 1, cardMax: 3, proactiveExtra: false, plans: [] }, ...d.settings.board || {} };
     d.settings.letter = { ...{ cardMin: 2, cardMax: 4, waitMin: 4, waitMax: 12, proactive: false, interval: 3 }, ...d.settings.letter || {} };
@@ -2310,7 +2321,11 @@
   var timer = null;
   var lastBoardEnsure = 0;
   var activeJobs = /* @__PURE__ */ new Set();
-  var GROUP_WINDOW_MS = 1e4;
+  var GROUP_WINDOW_MS = 5e3;
+  var FREEZE_GAP_MS = 8e3;
+  var ALIVE_KEY = "clip.lastAliveAt";
+  var lastTickAt = 0;
+  var lastAliveMarked = 0;
   var meMsgGroup = /* @__PURE__ */ new Map();
   var CHAT_FAILURE_REASONS = {
     NO_KEY: "\u672A\u914D\u7F6E\u804A\u5929 API \u5BC6\u94A5",
@@ -2475,7 +2490,7 @@ ${close}`;
       const pending = db.data.jobs.find((j) => j.type === "chat_reply" && j.roleId === roleId && j.status === "pending" && !j.payload?.proactive);
       if (pending) {
         meMsgGroup.set(roleId, group);
-        const waitSeconds2 = clamp(rand(Number(st.waitMin) || 15, Number(st.waitMax) || 20), 15, 600);
+        const waitSeconds2 = clamp(rand(Number(st.waitMin) || 5, Number(st.waitMax) || 20), 5, 600);
         pending.payload = {
           ...pending.payload,
           messageId: msg.id,
@@ -2513,7 +2528,7 @@ ${close}`;
     group.noReply = false;
     meMsgGroup.set(roleId, group);
     const replyCount = resolveReplyCount(st.replyCount);
-    const waitSeconds = clamp(rand(Number(st.waitMin) || 15, Number(st.waitMax) || 20), 15, 600);
+    const waitSeconds = clamp(rand(Number(st.waitMin) || 5, Number(st.waitMax) || 20), 5, 600);
     const job = {
       id: uid("job"),
       type: "chat_reply",
@@ -2588,7 +2603,7 @@ ${close}`;
       aiRole.personaPrompt || `\u4F60\u662F${role.name}\u3002`,
       `\u4F60\u53EB ${role.name}${nicknames ? "\uFF0C\u7528\u6237\u4E5F\u53EF\u80FD\u53EB\u4F60\uFF1A" + nicknames : ""}\u3002`,
       `\u7528\u6237\u53EB ${profile.name}${userNick ? "\uFF0C\u5C0F\u540D/\u7231\u79F0\uFF1A" + userNick : ""}\u3002`,
-      memoryText ? `\u4F60\u8BB0\u5F97\u8FD9\u4E9B\u957F\u671F\u4FE1\u606F\uFF1A
+      memoryText ? `\u4F60\u8BB0\u5F97\u8FD9\u4E9B\u957F\u671F\u4FE1\u606F\uFF08\u6761\u76EE\u91CC\u300C\u6211\u300D\u6307\u4F60\u81EA\u5DF1\uFF0C\u300C\u4F60\u300D\u6307\u5BF9\u65B9\uFF09\uFF1A
 ${memoryText}` : "",
       proactive ? `\u8BF7\u4FDD\u6301${role.name}\u7684\u53E3\u543B\uFF0C\u73B0\u5728\u6CA1\u6709\u65B0\u7684\u7528\u6237\u6D88\u606F\uFF0C\u8BF7\u6839\u636E\u6700\u8FD1\u7684\u804A\u5929\u4E3B\u52A8\u53D1\u6D88\u606F\u7ED9\u7528\u6237\uFF0C\u53EF\u4EE5\u5EF6\u7EED\u4E4B\u524D\u7684\u8BDD\u9898\u3001\u5173\u5FC3\u65E5\u5E38\u3001\u5206\u4EAB\u4E00\u4EF6\u5C0F\u4E8B\u6216\u81EA\u7136\u5F00\u542F\u65B0\u8BDD\u9898\u3002\u4E0D\u8981\u5047\u88C5\u7528\u6237\u521A\u8BF4\u4E86\u4EC0\u4E48\uFF0C\u4E0D\u8981\u91CD\u590D\u6700\u8FD1\u8BF4\u8FC7\u7684\u8BDD\u3002${list.length ? "" : "\u6700\u8FD1\u8FD8\u6CA1\u6709\u804A\u5929\u8BB0\u5F55\uFF0C\u8BF7\u4E3B\u52A8\u5411\u7528\u6237\u6253\u4E2A\u62DB\u547C\u3002"}` : `\u8BF7\u4FDD\u6301${role.name}\u7684\u53E3\u543B\uFF0C\u56DE\u5E94\u7528\u6237\u5F53\u524D\u8FD9\u6761\u6D88\u606F\u3002`,
       `\u8FD9\u6B21\u8981\u56DE ${replyCount} \u6761\u6D88\u606F\uFF0C\u53EA\u8F93\u51FA JSON\uFF1A{"messages":["\u7B2C\u4E00\u6761","\u7B2C\u4E8C\u6761"]}\u3002\u4E0D\u8981 Markdown\uFF0C\u4E0D\u8981\u89E3\u91CA\uFF1B\u6BCF\u6761\u77ED\u4E00\u70B9\uFF0C\u50CF\u771F\u5B9E\u804A\u5929\u3002`
@@ -2731,22 +2746,28 @@ ${memoryText}` : "",
       if (!ready.ok) return;
       const cfg = memCfg();
       const system = [
-        '\u4F60\u8D1F\u8D23\u4ECE\u7528\u6237\u8FD1\u671F\u8BF4\u8FC7\u7684\u8BDD\u91CC\uFF0C\u6311\u51FA\u503C\u5F97\u957F\u671F\u8BB0\u4F4F\u7684\u4FE1\u606F\u3002\u4E25\u683C\u6309 JSON \u8FD4\u56DE\uFF1A{"memories":[{"type":"\u504F\u597D|\u4E60\u60EF|\u5173\u7CFB|\u91CD\u8981\u4E8B\u9879","text":"\u4E0D\u8D85\u8FC750\u5B57"}]}\u3002',
-        "\u89C4\u5219\uFF1A",
+        '\u4F60\u8D1F\u8D23\u4ECE\u300C\u5BF9\u65B9\u300D\u8FD1\u671F\u8BF4\u8FC7\u7684\u8BDD\u91CC\uFF0C\u6311\u51FA\u503C\u5F97\u4F60\u957F\u671F\u8BB0\u4F4F\u7684\u4FE1\u606F\u3002\u4E25\u683C\u6309 JSON \u8FD4\u56DE\uFF1A{"memories":[{"type":"\u504F\u597D|\u4E60\u60EF|\u5173\u7CFB|\u91CD\u8981\u4E8B\u9879","text":"\u4E0D\u8D85\u8FC750\u5B57"}]}\u3002',
+        '\u89C6\u89D2\u89C4\u5219\uFF08\u6700\u91CD\u8981\uFF0C\u8FDD\u53CD\u5373\u89C6\u4E3A\u9519\u8BEF\uFF09\uFF1A',
+        '0. text \u7528\u300C\u4F60\u300D\u8FD9\u4E2A\u89D2\u8272\u7684\u7B2C\u4E00\u4EBA\u79F0\u53E3\u543B\u6765\u5199\uFF0C\u662F\u4F60\u81EA\u5DF1\u5FC3\u91CC\u7684\u8BB0\u5F55\uFF1A\u7528\u300C\u6211\u300D\u6307\u4F60\u81EA\u5DF1\uFF08\u804A\u5929\u91CC\u7684\u8FD9\u4E2A\u89D2\u8272\uFF09\uFF0C\u7528\u300C\u4F60\u300D\u6307\u5BF9\u65B9\uFF08\u804A\u5929\u7684\u7528\u6237\uFF09\u3002',
+        '0a. \u6BCF\u6761\u90FD\u5FC5\u987B\u51FA\u73B0\u300C\u6211\u300D\u6216\u300C\u4F60\u300D\uFF0C\u8BA9\u4EBA\u4E00\u773C\u770B\u51FA\u8FD9\u662F\u300C\u6211\u8BB0\u5F97\u7684\u3001\u5173\u4E8E\u5BF9\u65B9\u7684\u4E8B\u300D\u3002',
+        '0b. \u6B63\u786E\uFF1A\u300C\u6211\u8BB0\u5F97\u4F60\u4E0D\u592A\u559C\u6B22\u4EBA\u591A\u7684\u5730\u65B9\u300D\u300C\u4F60\u8BF4\u8FC7\u4F60\u901A\u5E38\u5341\u4E00\u70B9\u540E\u624D\u56DE\u6D88\u606F\u300D\u300C\u4F60\u4E0A\u6B21\u8BF4\u4F60\u5BF9\u82B1\u751F\u8FC7\u654F\u300D\u300C\u6211\u8BB0\u5F97\u4F60\u8BF4\u6211\u4EEC\u8BA4\u8BC6\u4E09\u5E74\u4E86\u300D',
+        '0c. \u9519\u8BEF\uFF1A\u300C\u4E0D\u559C\u6B22\u4EBA\u591A\u7684\u5730\u65B9\u300D\uFF08\u6CA1\u6709\u4E3B\u8BED\uFF0C\u4F1A\u88AB\u5F53\u6210\u6211\u81EA\u5DF1\u7684\u5C5E\u6027\uFF09\u3001\u300C\u7528\u6237\u4E0D\u559C\u6B22\u4EBA\u591A\u300D\u300CTA \u559C\u6B22\u65E9\u8D77\u300D\uFF08\u7B2C\u4E09\u4EBA\u79F0\u65C1\u767D\uFF09\u3001\u300C\u6211\u559C\u6B22\u4EBA\u591A\u7684\u5730\u65B9\u300D\uFF08\u628A\u5BF9\u65B9\u7684\u4E8B\u5199\u6210\u4E86\u6211\u81EA\u5DF1\u7684\uFF09',
+        '0d. \u5DF2\u6709\u8BB0\u5FC6\u91CC\u5982\u679C\u51FA\u73B0\u4E0D\u5E26\u4E3B\u8BED\u7684\u65E7\u6761\u76EE\uFF0C\u4E00\u5F8B\u7406\u89E3\u4E3A\u300C\u5173\u4E8E\u5BF9\u65B9\u300D\uFF0C\u4E0D\u8981\u5F53\u6210\u4F60\u81EA\u5DF1\u7684\u5C5E\u6027\u3002',
+        '\u89C4\u5219\uFF1A',
         '1. \u591A\u6570\u60C5\u51B5\u4E0B\u6CA1\u6709\u503C\u5F97\u8BB0\u7684\u5185\u5BB9\uFF0C\u8FD9\u65F6\u5FC5\u987B\u8FD4\u56DE {"memories":[]}\u3002\u7A7A\u6570\u7EC4\u662F\u5E38\u6001\uFF0C\u7EDD\u5BF9\u4E0D\u8981\u4E3A\u4E86\u5B8C\u6210\u4EFB\u52A1\u800C\u7F16\u9020\u3002',
-        "2. \u53EA\u4ECE\u300C\u7528\u6237\u8BF4\u8FC7\u7684\u8BDD\u300D\u91CC\u63D0\u53D6\u3002\u4E0D\u8981\u63A8\u6D4B\uFF0C\u4E0D\u8981\u4ECE\u8BDD\u9898\u3001\u60C5\u7EEA\u3001\u63D0\u95EE\u91CC\u53CD\u63A8\u504F\u597D\u3002",
+        '2. \u53EA\u4ECE\u300C\u5BF9\u65B9\u8BF4\u8FC7\u7684\u8BDD\u300D\u91CC\u63D0\u53D6\u3002\u4E0D\u8981\u63A8\u6D4B\uFF0C\u4E0D\u8981\u4ECE\u8BDD\u9898\u3001\u60C5\u7EEA\u3001\u63D0\u95EE\u91CC\u53CD\u63A8\u504F\u597D\u3002',
         '3. \u5FC5\u987B\u6709\u660E\u786E\u81EA\u8FF0\u7684\u8BC1\u636E\uFF0C\u4F8B\u5982"\u6211\u4E00\u822C\u2026""\u6211\u4E60\u60EF\u2026""\u6211\u4E0D\u559C\u6B22\u2026""\u6211\u53EB\u2026""\u6211\u5BF9\u2026\u8FC7\u654F"\u3002\u53EA\u662F\u63D0\u5230\u67D0\u4EF6\u4E8B\u3001\u611F\u53F9\u3001\u53CD\u95EE\u3001\u73A9\u7B11\uFF0C\u90FD\u4E0D\u7B97\u3002',
-        "4. \u53EA\u8BB0\u957F\u671F\u6709\u6548\u3001\u4EE5\u540E\u8FD8\u7528\u5F97\u4E0A\u7684\u4FE1\u606F\u3002\u4ECA\u5929\u5403\u4E86\u4EC0\u4E48\u3001\u6B64\u523B\u5728\u505A\u4EC0\u4E48\u3001\u4E34\u65F6\u60C5\u7EEA\u3001\u4E00\u6B21\u6027\u4E8B\u4EF6\uFF0C\u4E00\u5F8B\u4E0D\u63D0\u53D6\u3002",
-        "5. \u7C7B\u578B\u300C\u4E60\u60EF\u300D\u5FC5\u987B\u5E26\u9891\u7387\u6216\u65F6\u95F4\u7EBF\u7D22\uFF08\u6BCF\u5929/\u603B\u662F/\u901A\u5E38/\u6BCF\u6B21/\u5468\u672B\u2026\uFF09\uFF0C\u5426\u5219\u4E0D\u8BB8\u7528\u8FD9\u4E2A\u7C7B\u578B\u3002",
-        "6. \u53EA\u5199\u7528\u6237\u80FD\u786E\u8BA4\u7684\u4E8B\u5B9E\u53E5\u3002\u7981\u6B62\u300C\u503E\u5411\u4E8E\u300D\u300C\u4F3C\u4E4E\u300D\u300C\u53EF\u80FD\u300D\u300C\u770B\u8D77\u6765\u300D\u8FD9\u7C7B\u89C2\u5BDF\u5F0F\u63AA\u8F9E\u3002",
-        "7. \u4E0D\u8981\u91CD\u590D\u5DF2\u6709\u8BB0\u5FC6\uFF1B\u4E0E\u5DF2\u6709\u8BB0\u5FC6\u8BED\u4E49\u76F8\u540C\u7684\u4E00\u5F8B\u4E0D\u8FD4\u56DE\u3002",
-        "8. \u4E00\u6B21\u6700\u591A\u8FD4\u56DE 1 \u6761\u3002\u4E0D\u786E\u5B9A\u5C31\u4E0D\u8981\u8FD4\u56DE\u3002",
-        "\u53CD\u4F8B\uFF08\u8FD9\u4E9B\u90FD\u4E0D\u5E94\u63D0\u53D6\uFF09\uFF1A",
+        '4. \u53EA\u8BB0\u957F\u671F\u6709\u6548\u3001\u4EE5\u540E\u8FD8\u7528\u5F97\u4E0A\u7684\u4FE1\u606F\u3002\u4ECA\u5929\u5403\u4E86\u4EC0\u4E48\u3001\u6B64\u523B\u5728\u505A\u4EC0\u4E48\u3001\u4E34\u65F6\u60C5\u7EEA\u3001\u4E00\u6B21\u6027\u4E8B\u4EF6\uFF0C\u4E00\u5F8B\u4E0D\u63D0\u53D6\u3002',
+        '5. \u7C7B\u578B\u300C\u4E60\u60EF\u300D\u5FC5\u987B\u5E26\u9891\u7387\u6216\u65F6\u95F4\u7EBF\u7D22\uFF08\u6BCF\u5929/\u603B\u662F/\u901A\u5E38/\u6BCF\u6B21/\u5468\u672B\u2026\uFF09\uFF0C\u5426\u5219\u4E0D\u8BB8\u7528\u8FD9\u4E2A\u7C7B\u578B\u3002',
+        '6. \u53EA\u5199\u5BF9\u65B9\u80FD\u786E\u8BA4\u7684\u4E8B\u5B9E\u53E5\uFF0C\u6539\u5199\u65F6\u4E0D\u8981\u6539\u53D8\u4E8B\u5B9E\u672C\u8EAB\u3002\u7981\u6B62\u300C\u503E\u5411\u4E8E\u300D\u300C\u4F3C\u4E4E\u300D\u300C\u53EF\u80FD\u300D\u300C\u770B\u8D77\u6765\u300D\u8FD9\u7C7B\u89C2\u5BDF\u5F0F\u63AA\u8F9E\u3002',
+        '7. \u4E0D\u8981\u91CD\u590D\u5DF2\u6709\u8BB0\u5FC6\uFF1B\u4E0E\u5DF2\u6709\u8BB0\u5FC6\u8BED\u4E49\u76F8\u540C\u7684\u4E00\u5F8B\u4E0D\u8FD4\u56DE\uFF08\u5FFD\u7565\u89C6\u89D2\u7528\u8BCD\u5DEE\u5F02\uFF09\u3002',
+        '8. \u4E00\u6B21\u6700\u591A\u8FD4\u56DE 1 \u6761\u3002\u4E0D\u786E\u5B9A\u5C31\u4E0D\u8981\u8FD4\u56DE\u3002',
+        '\u53CD\u4F8B\uFF08\u8FD9\u4E9B\u90FD\u4E0D\u5E94\u63D0\u53D6\uFF09\uFF1A',
         '- "\u4ECA\u5929\u597D\u7D2F\u554A" \u2192 \u4E0D\u63D0\u53D6',
         '- "\u4F60\u89C9\u5F97\u5462" \u2192 \u4E0D\u63D0\u53D6',
         '- "\u521A\u5403\u5B8C\u706B\u9505" \u2192 \u4E0D\u63D0\u53D6\uFF08\u4E00\u6B21\u6027\u4E8B\u4EF6\uFF09',
-        '- "\u8FD9\u4E2A\u7535\u5F71\u633A\u597D\u770B" \u2192 \u4E0D\u63D0\u53D6\uFF08\u5BF9\u8BDD\u9898\u7684\u8BC4\u4EF7\uFF0C\u4E0D\u662F\u5BF9\u7528\u6237\u7684\u957F\u671F\u63CF\u8FF0\uFF09',
-        '- "\u6211\u4E00\u822C\u665A\u4E0A\u5341\u4E00\u70B9\u540E\u624D\u56DE\u6D88\u606F" \u2192 \u53EF\u4EE5\u63D0\u53D6\uFF08\u660E\u786E\u81EA\u8FF0 + \u957F\u671F\u6709\u6548\uFF09'
+        '- "\u8FD9\u4E2A\u7535\u5F71\u633A\u597D\u770B" \u2192 \u4E0D\u63D0\u53D6\uFF08\u5BF9\u8BDD\u9898\u7684\u8BC4\u4EF7\uFF0C\u4E0D\u662F\u5BF9\u5BF9\u65B9\u7684\u957F\u671F\u63CF\u8FF0\uFF09',
+        '- "\u6211\u4E00\u822C\u665A\u4E0A\u5341\u4E00\u70B9\u540E\u624D\u56DE\u6D88\u606F" \u2192 \u53EF\u4EE5\u63D0\u53D6\uFF0C\u5199\u6210\u300C\u4F60\u8BF4\u8FC7\u4F60\u901A\u5E38\u5341\u4E00\u70B9\u540E\u624D\u56DE\u6D88\u606F\u300D'
       ].join("\n");
       const existing = memoriesFor(roleId);
       const user = `\u5DF2\u6709\u8BB0\u5FC6\uFF1A
@@ -3441,6 +3462,59 @@ ${userText || ""}`;
       job.error = String(e?.message || e);
     }
   }
+  function markAlive(force = false) {
+    const t = now();
+    if (!force && t - lastAliveMarked < 1e4) return;
+    lastAliveMarked = t;
+    try {
+      localStorage.setItem(ALIVE_KEY, String(t));
+    } catch (e) {
+    }
+  }
+  function readLastAlive() {
+    try {
+      return Number(localStorage.getItem(ALIVE_KEY)) || 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+  function reconcileFrozenGap(fromMs, toMs) {
+    if (!db.data || !Array.isArray(db.data.jobs)) return;
+    let dropped = 0, rearmed = 0, kept = 0;
+    db.data.jobs.forEach((job) => {
+      if (job.status !== "pending") return;
+      const due = Number(job.dueAt || 0);
+      if (!due || due > toMs) return;
+      if (job.type === "chat_reply") {
+        if (job.payload && job.payload.proactive) {
+          job.status = "expired";
+          job.doneAt = toMs;
+          job.reason = "offline";
+          dropped++;
+        } else {
+          const wait = clamp(Number(job.payload && job.payload.waitSeconds) || rand(5, 20), 5, 600);
+          job.dueAt = toMs + wait * 1e3;
+          job.createdAt = toMs;
+          rearmed++;
+        }
+      } else if (job.type === "chat_proactive_check") {
+        job.dueAt = toMs + 2e3;
+        rearmed++;
+      } else {
+        kept++;
+      }
+    });
+    if (dropped || rearmed) save();
+    if (dropped || rearmed || kept) {
+      console.log(`[resume] \u79BB\u7EBF\u7EA6 ${Math.round((toMs - fromMs) / 1e3)}s\uFF1A\u91CD\u6574 ${rearmed} \u6761\uFF0C\u4F5C\u5E9F ${dropped} \u6761\uFF0C\u7167\u5E38\u8865\u6295 ${kept} \u6761`);
+    }
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") markAlive(true);
+    });
+    window.addEventListener("pagehide", () => markAlive(true));
+  }
   async function tick() {
     if (ticking) {
       if (now() - tickingSince < 12e4) return;
@@ -3463,6 +3537,11 @@ ${userText || ""}`;
     }
     ticking = true;
     tickingSince = now();
+    const tickAt = now();
+    const gap = lastTickAt ? tickAt - lastTickAt : 0;
+    lastTickAt = tickAt;
+    if (gap > FREEZE_GAP_MS) reconcileFrozenGap(tickAt - gap, tickAt);
+    markAlive();
     try {
       ensureBoardJobs();
       ensureLetterJobs();
@@ -3486,6 +3565,7 @@ ${userText || ""}`;
   function bootEngine() {
     if (booted2) return;
     booted2 = true;
+    lastTickAt = readLastAlive();
     let revived = 0;
     db.data.jobs.forEach((j) => {
       if (j.status === "running") {
@@ -9830,7 +9910,7 @@ ${userText || ""}`;
         <div class="v2-choice-row"><div><b>\u6D88\u606F\u56DE\u590D\u6570\u91CF</b></div></div>
         <div class="v2-choice-row" style="margin-top:10px">${REPLY_OPTIONS.map(([v, n]) => `<button class="${String(st.replyCount) === v ? "on" : ""}" data-reply="${v}">${n}</button>`).join("")}</div>
         ${aiOn ? "" : dualRange({ key: "chatCard", min: 1, max: 6, value: [st.cardMin, st.cardMax], unit: "\u6761", title: "\u5355\u6761\u5B57\u5361\u62FC\u63A5\u6570\u91CF", sub: "" })}
-        ${dualRange({ key: "chatWait", min: 15, max: 600, value: [st.waitMin, st.waitMax], unit: "\u79D2", title: "\u7B49\u5F85\u901F\u5EA6\u533A\u95F4", sub: "", fmt: "wait" })}
+        ${dualRange({ key: "chatWait", min: 5, max: 600, value: [st.waitMin, st.waitMax], unit: "\u79D2", title: "\u7B49\u5F85\u901F\u5EA6\u533A\u95F4", sub: "", fmt: "wait" })}
       </div>
       <div class="v2-section-label">\u4E3B\u52A8\u56DE\u590D <span>\u4EC5\u5F53\u524D\u5BF9\u8BDD</span></div>
       <div class="v2-set-card">

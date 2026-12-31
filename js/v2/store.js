@@ -557,7 +557,7 @@ function seedData() {
       chat: {
         quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true,
         proactive: false, proactiveInterval: 300, proactivePlans: [],
-        replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 15, waitMax: 20, waitUnit: 's',
+        replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 5, waitMax: 20, waitUnit: 's',
       },
       board: { dailyTime: '21:30', cardMin: 1, cardMax: 3, proactiveExtra: false, plans: [] },
       letter: { cardMin: 2, cardMax: 4, waitMin: 4, waitMax: 12, proactive: false, interval: 3 },
@@ -723,7 +723,7 @@ function normalizeLoaded(d) {
   d.settings = d.settings || {};
   const legacyChat = d.settings.chat && typeof d.settings.chat === 'object' ? d.settings.chat : {};
   const needWaitScale = legacyChat.waitUnit !== 's';
-  d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true, proactive: false, proactiveInterval: 300, proactivePlans: [], replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 15, waitMax: 20, waitUnit: 's' }, ...legacyChat };
+  d.settings.chat = { ...{ quote: true, readReceipt: true, receiptStyle: 'text', readNoReply: true, typing: true, callIncoming: true, emojiMixEnabled: true, proactive: false, proactiveInterval: 300, proactivePlans: [], replyCount: 'random', cardMin: 1, cardMax: 2, waitMin: 5, waitMax: 20, waitUnit: 's' }, ...legacyChat };
   d.settings.chat.emojiMixEnabled = d.settings.chat.emojiMixEnabled !== false;
   d.settings.chat.proactive = d.settings.chat.proactive === true;
   d.settings.chat.proactiveInterval = clamp(Number(d.settings.chat.proactiveInterval) || 300, 1, 7200);
@@ -777,21 +777,33 @@ function normalizeLoaded(d) {
     d.settings.chat.waitGuard = true;
   }
   d.settings.chat.waitUnit = 's';
-  // 等待速度下限提到 15 秒：单条消息至少等 15 秒才回，配合 10 秒分组窗口，补发才有机会并进同一组
+  // 等待速度下限回到 5 秒：分组窗口自己已经要吃 5 秒，等待再叠 20 秒会让一段对话动辄等 25 秒
   if (!d.settings.chat.waitFastGuard) {
     const lo0 = Number(d.settings.chat.waitMin);
     const hi0 = Number(d.settings.chat.waitMax);
     if (lo0 === 3 && hi0 === 7) {
       // 还是旧默认值，一次性换成新默认
-      d.settings.chat.waitMin = 15;
+      d.settings.chat.waitMin = 5;
       d.settings.chat.waitMax = 20;
     } else {
-      const lo = clamp(isFinite(lo0) && lo0 > 0 ? lo0 : 15, 15, 600);
-      const hi = clamp(isFinite(hi0) && hi0 > 0 ? hi0 : Math.max(lo + 5, 20), 15, 600);
+      const lo = clamp(isFinite(lo0) && lo0 > 0 ? lo0 : 5, 5, 600);
+      const hi = clamp(isFinite(hi0) && hi0 > 0 ? hi0 : Math.max(lo, 20), 5, 600);
       d.settings.chat.waitMin = lo;
       d.settings.chat.waitMax = Math.max(hi, lo);
     }
     d.settings.chat.waitFastGuard = true;
+  }
+  // 上一版把下限临时抬到 20 秒，这里做一次对齐：低于 5 的拉回 5，并把被强制改成的 20–20 还回 5–20
+  if (!d.settings.chat.waitFloor5Guard) {
+    const forced20 = d.settings.chat.waitFloor20Guard === true;
+    let lo1 = Number(d.settings.chat.waitMin);
+    let hi1 = Number(d.settings.chat.waitMax);
+    if (forced20 && lo1 === 20 && hi1 === 20) { lo1 = 5; hi1 = 20; }
+    const lo = clamp(isFinite(lo1) && lo1 > 0 ? lo1 : 5, 5, 600);
+    const hi = clamp(isFinite(hi1) && hi1 > 0 ? hi1 : Math.max(lo, 20), 5, 600);
+    d.settings.chat.waitMin = lo;
+    d.settings.chat.waitMax = Math.max(hi, lo);
+    d.settings.chat.waitFloor5Guard = true;
   }
   d.settings.board = { ...{ dailyTime: '21:30', cardMin: 1, cardMax: 3, proactiveExtra: false, plans: [] }, ...(d.settings.board || {}) };
   d.settings.letter = { ...{ cardMin: 2, cardMax: 4, waitMin: 4, waitMax: 12, proactive: false, interval: 3 }, ...(d.settings.letter || {}) };
